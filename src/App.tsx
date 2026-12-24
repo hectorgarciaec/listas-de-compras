@@ -1,0 +1,344 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { RefreshCw, ShoppingBag, Store, WifiOff } from 'lucide-react';
+import type { ProductItem } from './types/shopping';
+import { useShoppingStore } from './store/useShoppingStore';
+import { compressImageFile, pickNativePhoto } from './utils/image';
+import { LoginScreen } from './components/LoginScreen';
+import { Header } from './components/Header';
+import { StoreStrip } from './components/StoreStrip';
+import { CategorySection } from './components/CategorySection';
+import {
+  AddCategoryModal,
+  AddProductModal,
+  AddStoreModal,
+  ConfirmModal,
+  InvitationsModal,
+  ListSelectorModal,
+  ManageStoresModal,
+  NewListModal,
+  PhotoViewerModal,
+  RenameListModal,
+  ShareListModal,
+} from './components/Modals';
+
+type ModalType =
+  | null
+  | 'listSelector'
+  | 'newList'
+  | 'renameList'
+  | 'deleteList'
+  | 'addStore'
+  | 'manageStores'
+  | 'shareList'
+  | 'invitations'
+  | 'addCategory';
+
+export default function App() {
+  const {
+    initialized,
+    user,
+    isDemoMode,
+    lists,
+    activeListId,
+    activeStoreName,
+    syncState,
+    toastMessage,
+    initialize,
+    syncNow,
+    toggleProductChecked,
+    updateProduct,
+    updateProductPhoto,
+    deleteProduct,
+    reorderProductsInCategory,
+    deleteList,
+    showToast,
+  } = useShoppingStore();
+
+  const [modal, setModal] = useState<ModalType>(null);
+  const [addProductCategory, setAddProductCategory] = useState<string | null>(null);
+  const [viewingPhotoProduct, setViewingPhotoProduct] = useState<ProductItem | null>(null);
+  const [deletingProduct, setDeletingProduct] = useState<ProductItem | null>(null);
+  const [pullDistance, setPullDistance] = useState(0);
+  const touchStartY = useRef<number | null>(null);
+  const directPhotoTargetRef = useRef<string | null>(null);
+  const directFileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    void initialize();
+  }, [initialize]);
+
+  // Lightweight polling every 18s when app is in foreground (collaborators + Gemini changes)
+  useEffect(() => {
+    if (!user || isDemoMode) return;
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void syncNow();
+      }
+    }, 18_000);
+    return () => clearInterval(interval);
+  }, [user, isDemoMode, syncNow]);
+
+  // Online/offline reconnect sync
+  useEffect(() => {
+    const handleOnline = () => {
+      if (user && !isDemoMode) void syncNow();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [user, isDemoMode, syncNow]);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (window.scrollY === 0) {
+      touchStartY.current = e.touches[0].clientY;
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (touchStartY.current === null) return;
+    const delta = e.touches[0].clientY - touchStartY.current;
+    if (delta > 0 && window.scrollY === 0) {
+      setPullDistance(Math.min(72, delta * 0.5));
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (pullDistance >= 56) {
+      void syncNow();
+    }
+    setPullDistance(0);
+    touchStartY.current = null;
+  };
+
+  const handlePickPhotoDirect = async (product: ProductItem) => {
+    try {
+      const native = await pickNativePhoto('camera');
+      if (native) {
+        await updateProductPhoto(product.id, native);
+        return;
+      }
+      directPhotoTargetRef.current = product.id;
+      directFileInputRef.current?.click();
+    } catch {
+      showToast('No se pudo abrir la cámara.');
+    }
+  };
+
+  const handleDirectFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const prodId = directPhotoTargetRef.current;
+    e.target.value = '';
+    if (!file || !prodId) return;
+    const compressed = await compressImageFile(file);
+    await updateProductPhoto(prodId, compressed);
+    directPhotoTargetRef.current = null;
+  };
+
+  if (!initialized) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC]">
+        <RefreshCw className="w-6 h-6 text-teal-700 animate-spin" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginScreen />;
+  }
+
+  const activeList = lists.find((l) => l.id === activeListId) ?? null;
+  const storeCategories = activeList && activeStoreName
+    ? activeList.categories
+        .filter((c) => c.storeName.toLowerCase() === activeStoreName.toLowerCase())
+        .sort((a, b) => a.order - b.order)
+    : [];
+
+  return (
+    <div
+      className="min-h-screen bg-[#F8FAFC] flex flex-col safe-pb"
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+    >
+      <Header
+        onOpenListSelector={() => setModal('listSelector')}
+        onOpenNewList={() => setModal('newList')}
+        onOpenInvitations={() => setModal('invitations')}
+        onOpenAddStore={() => setModal('addStore')}
+        onOpenManageStores={() => setModal('manageStores')}
+        onOpenShareList={() => setModal('shareList')}
+        onOpenRenameList={() => setModal('renameList')}
+        onOpenDeleteList={() => setModal('deleteList')}
+      />
+
+      {/* Offline / Demo banner */}
+      {syncState === 'offline' && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-1.5 flex items-center justify-center gap-2 text-xs text-amber-800">
+          <WifiOff className="w-3.5 h-3.5" />
+          <span>Sin conexión. Los cambios se sincronizarán al volver internet.</span>
+        </div>
+      )}
+
+      {/* Pull-to-refresh indicator */}
+      {pullDistance > 10 && (
+        <div
+          style={{ height: `${pullDistance}px` }}
+          className="flex items-center justify-center text-teal-700 transition-all overflow-hidden"
+        >
+          <RefreshCw
+            className={`w-4 h-4 ${pullDistance >= 56 ? 'animate-spin' : ''}`}
+          />
+          <span className="ml-2 text-xs font-medium">
+            {pullDistance >= 56 ? 'Suelta para sincronizar' : 'Desliza para actualizar'}
+          </span>
+        </div>
+      )}
+
+      <StoreStrip
+        onOpenAddCategory={() => setModal('addCategory')}
+        onOpenAddStore={() => setModal('addStore')}
+      />
+
+      {/* Main Content */}
+      <main className="flex-1 w-full max-w-3xl mx-auto px-3 py-3 space-y-3">
+        {!activeList ? (
+          <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center mt-6">
+            <ShoppingBag className="w-10 h-10 text-teal-700 mx-auto mb-3 opacity-80" />
+            <h2 className="text-base font-bold text-slate-900 mb-1">Aún no tienes listas</h2>
+            <p className="text-xs text-slate-500 mb-4">
+              Presiona el botón <strong>+</strong> arriba a la derecha para crear tu primera lista en Google Sheets.
+            </p>
+            <button
+              type="button"
+              onClick={() => setModal('newList')}
+              className="px-5 py-2.5 rounded-xl bg-teal-700 text-white text-sm font-semibold"
+            >
+              Crear primera lista
+            </button>
+          </div>
+        ) : !activeStoreName ? (
+          <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center mt-6">
+            <Store className="w-10 h-10 text-teal-700 mx-auto mb-3 opacity-80" />
+            <h2 className="text-base font-bold text-slate-900 mb-1">Agrega tu primera tienda</h2>
+            <p className="text-xs text-slate-500 mb-4">
+              Ejemplo: Mi Comisariato, Titán o Supermaxi.
+            </p>
+            <button
+              type="button"
+              onClick={() => setModal('addStore')}
+              className="px-5 py-2.5 rounded-xl bg-teal-700 text-white text-sm font-semibold"
+            >
+              + Agregar tienda
+            </button>
+          </div>
+        ) : storeCategories.length === 0 ? (
+          <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center mt-4">
+            <p className="text-sm font-semibold text-slate-800 mb-1">
+              Sin categorías en {activeStoreName}
+            </p>
+            <p className="text-xs text-slate-500 mb-4">
+              Crea una categoría nueva o reutiliza una de otra tienda de esta lista.
+            </p>
+            <button
+              type="button"
+              onClick={() => setModal('addCategory')}
+              className="px-5 py-2.5 rounded-xl bg-teal-700 text-white text-sm font-semibold"
+            >
+              + Categoría
+            </button>
+          </div>
+        ) : (
+          storeCategories.map((cat) => {
+            const catProducts = activeList.products.filter(
+              (p) =>
+                p.storeName.toLowerCase() === activeStoreName.toLowerCase() &&
+                p.categoryName.toLowerCase() === cat.name.toLowerCase()
+            );
+            return (
+              <CategorySection
+                key={cat.id}
+                category={cat}
+                products={catProducts}
+                onAddProduct={(catName) => setAddProductCategory(catName)}
+                onToggleCheck={toggleProductChecked}
+                onUpdateProduct={updateProduct}
+                onRequestDeleteProduct={(prod) => setDeletingProduct(prod)}
+                onOpenPhoto={(prod) => setViewingPhotoProduct(prod)}
+                onPickPhotoDirect={(prod) => void handlePickPhotoDirect(prod)}
+                onReorder={(catName, orderedIds) =>
+                  reorderProductsInCategory(activeStoreName, catName, orderedIds)
+                }
+              />
+            );
+          })
+        )}
+
+        {isDemoMode && (
+          <p className="text-center text-[11px] text-slate-400 pt-2">
+            Modo Demo activo · Configura <code className="bg-slate-200/70 px-1 rounded">VITE_GOOGLE_CLIENT_ID</code> para sincronizar con Google Sheets.
+          </p>
+        )}
+      </main>
+
+      {/* Hidden file input for direct photo capture from table row */}
+      <input
+        ref={directFileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => void handleDirectFileChange(e)}
+      />
+
+      {/* Toast */}
+      {toastMessage && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900/95 text-white text-xs font-medium shadow-lg max-w-[90vw] text-center safe-pb">
+          {toastMessage}
+        </div>
+      )}
+
+      {/* Modals */}
+      {modal === 'listSelector' && (
+        <ListSelectorModal
+          onClose={() => setModal(null)}
+          onCreateNew={() => setModal('newList')}
+        />
+      )}
+      {modal === 'newList' && <NewListModal onClose={() => setModal(null)} />}
+      {modal === 'renameList' && <RenameListModal onClose={() => setModal(null)} />}
+      {modal === 'deleteList' && activeList && (
+        <ConfirmModal
+          title="Eliminar lista"
+          message={`¿Seguro que deseas eliminar "${activeList.name}"? Esta acción borrará la hoja de Google Sheets asociada.`}
+          confirmLabel="Eliminar"
+          onConfirm={() => void deleteList(activeList.id)}
+          onClose={() => setModal(null)}
+        />
+      )}
+      {modal === 'addStore' && <AddStoreModal onClose={() => setModal(null)} />}
+      {modal === 'manageStores' && <ManageStoresModal onClose={() => setModal(null)} />}
+      {modal === 'shareList' && <ShareListModal onClose={() => setModal(null)} />}
+      {modal === 'invitations' && <InvitationsModal onClose={() => setModal(null)} />}
+      {modal === 'addCategory' && <AddCategoryModal onClose={() => setModal(null)} />}
+      {addProductCategory && (
+        <AddProductModal
+          categoryName={addProductCategory}
+          onClose={() => setAddProductCategory(null)}
+        />
+      )}
+      {viewingPhotoProduct && (
+        <PhotoViewerModal
+          product={viewingPhotoProduct}
+          onClose={() => setViewingPhotoProduct(null)}
+        />
+      )}
+      {deletingProduct && (
+        <ConfirmModal
+          title="Eliminar producto"
+          message={`¿Eliminar "${deletingProduct.name}" de la lista?`}
+          confirmLabel="Eliminar"
+          onConfirm={() => deleteProduct(deletingProduct.id)}
+          onClose={() => setDeletingProduct(null)}
+        />
+      )}
+    </div>
+  );
+}
