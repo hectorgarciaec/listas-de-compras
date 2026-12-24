@@ -39,6 +39,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenDeleteList,
 }) => {
   const {
+    user,
     lists,
     activeListId,
     invitations,
@@ -52,21 +53,27 @@ export const Header: React.FC<HeaderProps> = ({
   } = useShoppingStore();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
 
   const activeList = lists.find((l) => l.id === activeListId) ?? null;
   const isShared = activeList ? isListActivelyShared(activeList.shares) : false;
   const pendingCount = invitations.filter((i) => i.status === 'Pendiente').length;
+  const userInitials = (user?.name || user?.email || 'U').trim().charAt(0).toUpperCase();
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        setProfileOpen(false);
+      }
     };
-    if (menuOpen) document.addEventListener('mousedown', handleClickOutside);
+    if (menuOpen || profileOpen) document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [menuOpen]);
+  }, [menuOpen, profileOpen]);
 
   const formattedSyncTime = lastSyncedAt
     ? new Date(lastSyncedAt).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })
@@ -199,21 +206,23 @@ export const Header: React.FC<HeaderProps> = ({
                     void syncNow();
                   }}
                 />
-                <MenuButton
-                  icon={<LogOut className="w-4 h-4" />}
-                  label="Cerrar sesión"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    void logout();
-                  }}
-                />
               </div>
             )}
           </div>
         </div>
 
-        {/* Right: Envelope notifications (immediately left of +) + New List (+) */}
-        <div className="flex items-center gap-1 shrink-0">
+        {/* Right: + (New List) -> Mail (invitations) -> User Google Photo (Logout menu) */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenNewList}
+            aria-label="Crear nueva lista"
+            data-testid="new-list-btn"
+            className="p-2 rounded-xl bg-teal-700 text-white hover:bg-teal-800 active:bg-teal-900 shadow-sm transition-colors"
+          >
+            <Plus className="w-5 h-5" strokeWidth={2.5} />
+          </button>
+
           <button
             type="button"
             onClick={onOpenInvitations}
@@ -232,15 +241,49 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenNewList}
-            aria-label="Crear nueva lista"
-            data-testid="new-list-btn"
-            className="p-2 rounded-xl bg-teal-700 text-white hover:bg-teal-800 active:bg-teal-900 shadow-sm transition-colors"
-          >
-            <Plus className="w-5 h-5" strokeWidth={2.5} />
-          </button>
+          <div className="relative shrink-0" ref={profileRef}>
+            <button
+              type="button"
+              onClick={() => setProfileOpen((v) => !v)}
+              aria-label="Cuenta de Google"
+              data-testid="profile-menu-btn"
+              className="w-9 h-9 rounded-full overflow-hidden border border-slate-200 hover:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/30 bg-teal-100 text-teal-800 font-bold text-sm flex items-center justify-center transition-colors"
+            >
+              {user?.picture ? (
+                <img
+                  src={user.picture}
+                  alt={user.name || 'Usuario'}
+                  className="w-full h-full object-cover"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <span>{userInitials}</span>
+              )}
+            </button>
+
+            {profileOpen && (
+              <div
+                className="absolute right-0 top-full mt-1.5 w-60 rounded-2xl bg-white shadow-xl border border-slate-200 py-2 z-50"
+                role="menu"
+              >
+                <div className="px-3.5 pb-2 mb-1 border-b border-slate-100">
+                  <p className="text-sm font-semibold text-slate-900 truncate">
+                    {user?.name || 'Usuario'}
+                  </p>
+                  <p className="text-xs text-slate-500 truncate">{user?.email}</p>
+                </div>
+                <MenuButton
+                  icon={<LogOut className="w-4 h-4 text-red-600" />}
+                  label="Cerrar sesión"
+                  danger
+                  onClick={() => {
+                    setProfileOpen(false);
+                    void logout();
+                  }}
+                />
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </header>
