@@ -95,7 +95,7 @@ export async function listShoppingSpreadsheets(): Promise<{
   const baseFilter = [
     `mimeType = 'application/vnd.google-apps.spreadsheet'`,
     `trashed = false`,
-    `appProperties has { key='${APP_PROPERTY_KEY}' and value='${APP_PROPERTY_VALUE}' }`,
+    `(appProperties has { key='${APP_PROPERTY_KEY}' and value='${APP_PROPERTY_VALUE}' } or name contains '${LIST_FILE_PREFIX}')`,
   ].join(' and ');
 
   const fields = 'files(id,name,mimeType,shared,owners(displayName,emailAddress),appProperties)';
