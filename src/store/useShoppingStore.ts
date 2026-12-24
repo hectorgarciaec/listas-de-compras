@@ -16,6 +16,7 @@ import {
 import { loadStorageItem, removeStorageItem, saveStorageItem } from '../utils/storage';
 import { createDemoInvitations, createDemoLists, DEMO_USER } from '../services/demoData';
 import {
+  consumeOAuthRedirectCallback,
   getStoredSession,
   isGoogleConfigured,
   signInWithGoogle,
@@ -227,6 +228,34 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
 
   initialize: async () => {
     const googleConfigured = isGoogleConfigured();
+
+    // 1. Check if Google just redirected back with `#access_token=...`
+    try {
+      const callbackSession = await consumeOAuthRedirectCallback();
+      if (callbackSession) {
+        await removeStorageItem(DEMO_MODE_KEY);
+        set({
+          initialized: true,
+          googleConfigured,
+          isDemoMode: false,
+          user: callbackSession.user,
+          errorMessage: null,
+        });
+        await get().syncNow();
+        return;
+      }
+    } catch (err) {
+      set({
+        initialized: true,
+        googleConfigured,
+        user: null,
+        isDemoMode: false,
+        errorMessage:
+          err instanceof Error ? err.message : 'No se pudo completar el inicio de sesión.',
+      });
+      return;
+    }
+
     const demoFlag = await loadStorageItem(DEMO_MODE_KEY);
     const cacheRaw = await loadStorageItem(CACHE_KEY);
     const pendingRaw = await loadStorageItem(PENDING_QUEUE_KEY);
@@ -306,10 +335,13 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
 
   loginWithGoogle: async () => {
     try {
-      const { user } = await signInWithGoogle(false);
-      await removeStorageItem(DEMO_MODE_KEY);
-      set({ user, isDemoMode: false, errorMessage: null });
-      await get().syncNow();
+      const result = await signInWithGoogle(false);
+      // Full-page redirect flow navigates away; result is null unless mocked
+      if (result) {
+        await removeStorageItem(DEMO_MODE_KEY);
+        set({ user: result.user, isDemoMode: false, errorMessage: null });
+        await get().syncNow();
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'No se pudo iniciar sesión con Google.';
       set({ errorMessage: msg });

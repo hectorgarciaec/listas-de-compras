@@ -13,32 +13,6 @@ export const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/drive',
 ].join(' ');
 
-interface TokenClient {
-  requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
-}
-
-declare global {
-  interface Window {
-    google?: {
-      accounts?: {
-        oauth2?: {
-          initTokenClient: (config: {
-            client_id: string;
-            scope: string;
-            callback: (resp: {
-              access_token?: string;
-              expires_in?: number;
-              error?: string;
-              error_description?: string;
-            }) => void;
-          }) => TokenClient;
-          revoke: (token: string, done?: () => void) => void;
-        };
-      };
-    };
-  }
-}
-
 export function getGoogleClientId(): string {
   return (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
 }
@@ -47,8 +21,56 @@ export function isGoogleConfigured(): boolean {
   return getGoogleClientId().length > 0;
 }
 
+export function getOAuthRedirectUri(): string {
+  // Always use the exact current origin + pathname without query/hash (works on GitHub Pages & localhost)
+  const { origin, pathname } = window.location;
+  return `${origin}${pathname}`;
+}
+
 let cachedToken: string | null = null;
 let cachedExpiresAt = 0;
+
+/**
+ * Checks if Google just redirected back to our app with `#access_token=...` in the URL hash.
+ * Works reliably on Android Chrome, iOS Safari, and installed PWAs (unlike GIS popup `/gsi/transform`).
+ */
+export async function consumeOAuthRedirectCallback(): Promise<{
+  token: string;
+  user: UserProfile;
+} | null> {
+  const rawHash = window.location.hash;
+  if (!rawHash || rawHash.length < 2) return null;
+
+  const params = new URLSearchParams(rawHash.slice(1));
+  const accessToken = params.get('access_token');
+  const error = params.get('error');
+
+  if (!accessToken && !error) return null;
+
+  // Clean URL bar immediately so refreshing doesn't re-process the hash
+  window.history.replaceState(null, '', window.location.pathname + window.location.search);
+
+  if (error) {
+    const desc = params.get('error_description') || error;
+    throw new Error(`Google rechazó el inicio de sesión: ${desc}`);
+  }
+
+  if (!accessToken) return null;
+
+  const expiresIn = Number(params.get('expires_in') || '3600');
+  const expiresAt = Date.now() + expiresIn * 1000;
+  cachedToken = accessToken;
+  cachedExpiresAt = expiresAt;
+
+  const user = await fetchUserProfile(accessToken);
+  await Promise.all([
+    saveStorageItem(TOKEN_STORAGE_KEY, accessToken),
+    saveStorageItem(EXPIRES_STORAGE_KEY, String(expiresAt)),
+    saveStorageItem(USER_STORAGE_KEY, JSON.stringify(user)),
+  ]);
+
+  return { token: accessToken, user };
+}
 
 export async function getStoredSession(): Promise<{
   token: string | null;
@@ -92,18 +114,6 @@ export async function getAccessToken(): Promise<string | null> {
   return null;
 }
 
-async function waitForGisLoaded(timeoutMs = 6000): Promise<void> {
-  const start = Date.now();
-  while (!window.google?.accounts?.oauth2) {
-    if (Date.now() - start > timeoutMs) {
-      throw new Error(
-        'No se pudo cargar Google Identity Services. Verifica tu conexión a internet.'
-      );
-    }
-    await new Promise((r) => setTimeout(r, 120));
-  }
-}
-
 export async function fetchUserProfile(accessToken: string): Promise<UserProfile> {
   const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -119,42 +129,28 @@ export async function fetchUserProfile(accessToken: string): Promise<UserProfile
   };
 }
 
+/**
+ * Starts standard OAuth 2.0 full-page redirect flow (NO popup, NO `/gsi/transform` blank screen).
+ */
 export async function signInWithGoogle(silent = false): Promise<{
   token: string;
   user: UserProfile;
-}> {
+} | null> {
   const clientId = getGoogleClientId();
   if (!clientId) {
     throw new Error('VITE_GOOGLE_CLIENT_ID no está configurado.');
   }
 
-  await waitForGisLoaded();
+  const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  authUrl.searchParams.set('client_id', clientId);
+  authUrl.searchParams.set('redirect_uri', getOAuthRedirectUri());
+  authUrl.searchParams.set('response_type', 'token');
+  authUrl.searchParams.set('scope', GOOGLE_SCOPES);
+  authUrl.searchParams.set('include_granted_scopes', 'true');
+  authUrl.searchParams.set('prompt', silent ? 'none' : 'select_account');
 
-  const token = await new Promise<string>((resolve, reject) => {
-    const client = window.google!.accounts!.oauth2!.initTokenClient({
-      client_id: clientId,
-      scope: GOOGLE_SCOPES,
-      callback: (resp) => {
-        if (resp.error || !resp.access_token) {
-          reject(new Error(resp.error_description || resp.error || 'Inicio de sesión cancelado.'));
-          return;
-        }
-        const expiresAt = Date.now() + (resp.expires_in ?? 3600) * 1000;
-        cachedToken = resp.access_token;
-        cachedExpiresAt = expiresAt;
-        void Promise.all([
-          saveStorageItem(TOKEN_STORAGE_KEY, resp.access_token),
-          saveStorageItem(EXPIRES_STORAGE_KEY, String(expiresAt)),
-        ]);
-        resolve(resp.access_token);
-      },
-    });
-    client.requestAccessToken({ prompt: silent ? '' : 'select_account' });
-  });
-
-  const user = await fetchUserProfile(token);
-  await saveStorageItem(USER_STORAGE_KEY, JSON.stringify(user));
-  return { token, user };
+  window.location.assign(authUrl.toString());
+  return null;
 }
 
 export async function signOutGoogle(): Promise<void> {
@@ -162,9 +158,11 @@ export async function signOutGoogle(): Promise<void> {
   cachedToken = null;
   cachedExpiresAt = 0;
 
-  if (token && window.google?.accounts?.oauth2) {
+  if (token) {
     try {
-      window.google.accounts.oauth2.revoke(token);
+      void fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, {
+        method: 'POST',
+      });
     } catch {
       // Ignore revoke failures
     }
