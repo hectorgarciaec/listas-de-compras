@@ -90,7 +90,7 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 safe-pt">
+    <header className="bg-white/95 backdrop-blur border-b border-slate-200 safe-pt">
       <div className="flex items-center justify-between gap-2 px-3 py-2.5 max-w-3xl mx-auto">
         {/* Left/Center: List name + Shared icon + 3-dots menu */}
         <div className="flex items-center gap-1 min-w-0 flex-1">

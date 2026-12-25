@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { RefreshCw, ShoppingBag, Store, WifiOff } from 'lucide-react';
+import { ArrowUp, RefreshCw, ShoppingBag, Store, WifiOff } from 'lucide-react';
 import type { ProductItem } from './types/shopping';
 import { useShoppingStore } from './store/useShoppingStore';
 import { LoginScreen } from './components/LoginScreen';
@@ -58,7 +58,15 @@ export default function App() {
   const [pickingPhotoProduct, setPickingPhotoProduct] = useState<ProductItem | null>(null);
   const [deletingProduct, setDeletingProduct] = useState<ProductItem | null>(null);
   const [pullDistance, setPullDistance] = useState(0);
+  const [showScrollTop, setShowScrollTop] = useState(false);
   const touchStartY = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onScroll = () => setShowScrollTop(window.scrollY > 360);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     void initialize();
@@ -136,24 +144,32 @@ export default function App() {
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
     >
-      <Header
-        onOpenListSelector={() => setModal('listSelector')}
-        onOpenNewList={() => setModal('newList')}
-        onOpenInvitations={() => setModal('invitations')}
-        onOpenAddStore={() => setModal('addStore')}
-        onOpenManageStores={() => setModal('manageStores')}
-        onOpenShareList={() => setModal('shareList')}
-        onOpenRenameList={() => setModal('renameList')}
-        onOpenDeleteList={() => setModal('deleteList')}
-      />
+      {/* Sticky Header + Store Strip stay pinned together across all safe-area heights */}
+      <div className="sticky top-0 z-30 bg-white shadow-[0_1px_0_0_rgba(226,232,240,1)]">
+        <Header
+          onOpenListSelector={() => setModal('listSelector')}
+          onOpenNewList={() => setModal('newList')}
+          onOpenInvitations={() => setModal('invitations')}
+          onOpenAddStore={() => setModal('addStore')}
+          onOpenManageStores={() => setModal('manageStores')}
+          onOpenShareList={() => setModal('shareList')}
+          onOpenRenameList={() => setModal('renameList')}
+          onOpenDeleteList={() => setModal('deleteList')}
+        />
 
-      {/* Offline / Demo banner */}
-      {syncState === 'offline' && (
-        <div className="bg-amber-50 border-b border-amber-200 px-4 py-1.5 flex items-center justify-center gap-2 text-xs text-amber-800">
-          <WifiOff className="w-3.5 h-3.5" />
-          <span>Sin conexión. Los cambios se sincronizarán al volver internet.</span>
-        </div>
-      )}
+        {/* Offline / Demo banner */}
+        {syncState === 'offline' && (
+          <div className="bg-amber-50 border-b border-amber-200 px-4 py-1.5 flex items-center justify-center gap-2 text-xs text-amber-800">
+            <WifiOff className="w-3.5 h-3.5" />
+            <span>Sin conexión. Los cambios se sincronizarán al volver internet.</span>
+          </div>
+        )}
+
+        <StoreStrip
+          onOpenAddCategory={() => setModal('addCategory')}
+          onOpenAddStore={() => setModal('addStore')}
+        />
+      </div>
 
       {/* Pull-to-refresh indicator */}
       {pullDistance > 10 && (
@@ -169,11 +185,6 @@ export default function App() {
           </span>
         </div>
       )}
-
-      <StoreStrip
-        onOpenAddCategory={() => setModal('addCategory')}
-        onOpenAddStore={() => setModal('addStore')}
-      />
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-3xl mx-auto px-3 py-3 space-y-3">
@@ -255,6 +266,20 @@ export default function App() {
           </p>
         )}
       </main>
+
+      {/* Floating scroll-to-top button */}
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label="Ir arriba"
+          data-testid="scroll-to-top-btn"
+          className="fixed right-4 bottom-6 z-40 w-11 h-11 rounded-full bg-teal-700 hover:bg-teal-800 active:scale-95 text-white shadow-lg shadow-teal-900/25 flex items-center justify-center transition-all"
+          style={{ marginBottom: 'env(safe-area-inset-bottom, 0px)' }}
+        >
+          <ArrowUp className="w-5 h-5" strokeWidth={2.5} />
+        </button>
+      )}
 
       {/* Toast */}
       {toastMessage && (
