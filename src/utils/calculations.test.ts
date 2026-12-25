@@ -5,6 +5,7 @@ import {
   getAvailableCategoriesAcrossStores,
   healSheetData,
   isListActivelyShared,
+  normalizePhotoUrl,
   parseBooleanValue,
   parseNumericValue,
 } from './calculations';
@@ -159,5 +160,20 @@ describe('calculations', () => {
       },
     ];
     expect(isListActivelyShared(accepted)).toBe(true);
+  });
+
+  it('normalizes Google Drive photo links and rejects accidental .gdoc links', () => {
+    expect(
+      normalizePhotoUrl('https://drive.google.com/file/d/1AbCdEf123456/view?usp=sharing')
+    ).toBe('https://lh3.googleusercontent.com/d/1AbCdEf123456=w1024');
+    expect(
+      normalizePhotoUrl('https://drive.google.com/open?id=1AbCdEf123456')
+    ).toBe('https://lh3.googleusercontent.com/d/1AbCdEf123456=w1024');
+    expect(
+      normalizePhotoUrl('https://docs.google.com/document/d/1FakeDocId/edit')
+    ).toBe('');
+    expect(normalizePhotoUrl('https://lh3.googleusercontent.com/d/xyz=w1024')).toBe(
+      'https://lh3.googleusercontent.com/d/xyz=w1024'
+    );
   });
 });

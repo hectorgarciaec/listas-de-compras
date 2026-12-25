@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw, ShoppingBag, Store, WifiOff } from 'lucide-react';
 import type { ProductItem } from './types/shopping';
 import { useShoppingStore } from './store/useShoppingStore';
-import { compressImageFile, pickNativePhoto } from './utils/image';
 import { LoginScreen } from './components/LoginScreen';
 import { Header } from './components/Header';
 import { StoreStrip } from './components/StoreStrip';
@@ -16,6 +15,7 @@ import {
   ListSelectorModal,
   ManageStoresModal,
   NewListModal,
+  PhotoSourceModal,
   PhotoViewerModal,
   RenameListModal,
   ShareListModal,
@@ -47,21 +47,18 @@ export default function App() {
     syncNow,
     toggleProductChecked,
     updateProduct,
-    updateProductPhoto,
     deleteProduct,
     reorderProductsInCategory,
     deleteList,
-    showToast,
   } = useShoppingStore();
 
   const [modal, setModal] = useState<ModalType>(null);
   const [addProductCategory, setAddProductCategory] = useState<string | null>(null);
   const [viewingPhotoProduct, setViewingPhotoProduct] = useState<ProductItem | null>(null);
+  const [pickingPhotoProduct, setPickingPhotoProduct] = useState<ProductItem | null>(null);
   const [deletingProduct, setDeletingProduct] = useState<ProductItem | null>(null);
   const [pullDistance, setPullDistance] = useState(0);
   const touchStartY = useRef<number | null>(null);
-  const directPhotoTargetRef = useRef<string | null>(null);
-  const directFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     void initialize();
@@ -109,28 +106,8 @@ export default function App() {
     touchStartY.current = null;
   };
 
-  const handlePickPhotoDirect = async (product: ProductItem) => {
-    try {
-      const native = await pickNativePhoto('camera');
-      if (native) {
-        await updateProductPhoto(product.id, native);
-        return;
-      }
-      directPhotoTargetRef.current = product.id;
-      directFileInputRef.current?.click();
-    } catch {
-      showToast('No se pudo abrir la cámara.');
-    }
-  };
-
-  const handleDirectFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    const prodId = directPhotoTargetRef.current;
-    e.target.value = '';
-    if (!file || !prodId) return;
-    const compressed = await compressImageFile(file);
-    await updateProductPhoto(prodId, compressed);
-    directPhotoTargetRef.current = null;
+  const handlePickPhotoDirect = (product: ProductItem) => {
+    setPickingPhotoProduct(product);
   };
 
   if (!initialized) {
@@ -263,7 +240,7 @@ export default function App() {
                 onUpdateProduct={updateProduct}
                 onRequestDeleteProduct={(prod) => setDeletingProduct(prod)}
                 onOpenPhoto={(prod) => setViewingPhotoProduct(prod)}
-                onPickPhotoDirect={(prod) => void handlePickPhotoDirect(prod)}
+                onPickPhotoDirect={(prod) => handlePickPhotoDirect(prod)}
                 onReorder={(catName, orderedIds) =>
                   reorderProductsInCategory(activeStoreName, catName, orderedIds)
                 }
@@ -278,15 +255,6 @@ export default function App() {
           </p>
         )}
       </main>
-
-      {/* Hidden file input for direct photo capture from table row */}
-      <input
-        ref={directFileInputRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={(e) => void handleDirectFileChange(e)}
-      />
 
       {/* Toast */}
       {toastMessage && (
@@ -328,6 +296,12 @@ export default function App() {
         <PhotoViewerModal
           product={viewingPhotoProduct}
           onClose={() => setViewingPhotoProduct(null)}
+        />
+      )}
+      {pickingPhotoProduct && (
+        <PhotoSourceModal
+          product={pickingPhotoProduct}
+          onClose={() => setPickingPhotoProduct(null)}
         />
       )}
       {deletingProduct && (

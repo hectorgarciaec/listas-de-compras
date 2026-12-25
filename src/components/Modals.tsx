@@ -791,6 +791,89 @@ export const PhotoViewerModal: React.FC<{
   );
 };
 
+/* ---------- 10b. Photo Source Picker Modal (Empty Photo Tap) ---------- */
+export const PhotoSourceModal: React.FC<{
+  product: ProductItem;
+  onClose: () => void;
+}> = ({ product, onClose }) => {
+  const { updateProductPhoto, showToast } = useShoppingStore();
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const handlePick = async (source: 'camera' | 'gallery') => {
+    try {
+      const native = await pickNativePhoto(source);
+      if (native) {
+        await updateProductPhoto(product.id, native);
+        onClose();
+        return;
+      }
+      if (fileRef.current) {
+        if (source === 'camera') {
+          fileRef.current.setAttribute('capture', 'environment');
+        } else {
+          fileRef.current.removeAttribute('capture');
+        }
+        fileRef.current.click();
+      }
+    } catch {
+      showToast('No se pudo abrir la cámara o galería.');
+    }
+  };
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file);
+      await updateProductPhoto(product.id, compressed);
+      onClose();
+    } catch {
+      showToast('Error al comprimir o subir la imagen.');
+    }
+  };
+
+  return (
+    <ModalShell title="Agregar foto" onClose={onClose} testId="photo-source-modal">
+      <p className="text-xs text-slate-500 mb-4 truncate">{product.name}</p>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => void handleFile(e)}
+      />
+      <div className="space-y-2.5">
+        <button
+          type="button"
+          onClick={() => void handlePick('camera')}
+          data-testid="photo-source-camera"
+          className="w-full flex items-center justify-center gap-2.5 py-3.5 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold transition-colors"
+        >
+          <Camera className="w-5 h-5" />
+          Tomar foto
+        </button>
+        <button
+          type="button"
+          onClick={() => void handlePick('gallery')}
+          data-testid="photo-source-gallery"
+          className="w-full flex items-center justify-center gap-2.5 py-3.5 rounded-2xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-sm font-semibold transition-colors"
+        >
+          <ImageIcon className="w-5 h-5" />
+          Seleccionar foto
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full py-2.5 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100"
+        >
+          Cancelar
+        </button>
+      </div>
+    </ModalShell>
+  );
+};
+
 /* ---------- 11. Confirm Modal ---------- */
 export const ConfirmModal: React.FC<{
   title: string;

@@ -43,6 +43,22 @@ export function parseBooleanValue(value: unknown): boolean {
   return false;
 }
 
+export function normalizePhotoUrl(raw: unknown): string {
+  const url = String(raw ?? '').trim();
+  if (!url) return '';
+  // Ignore Google Docs URLs (e.g. accidental 1-byte .gdoc placeholders created by Gemini)
+  if (url.includes('docs.google.com/document/')) return '';
+  // Convert Google Drive viewer links into direct renderable image URLs
+  const fileIdMatch =
+    url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+    url.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/) ||
+    url.match(/drive\.google\.com\/uc\?.*id=([a-zA-Z0-9_-]+)/);
+  if (fileIdMatch?.[1]) {
+    return `https://lh3.googleusercontent.com/d/${fileIdMatch[1]}=w1024`;
+  }
+  return url;
+}
+
 export function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
@@ -283,7 +299,9 @@ export function healSheetData(params: {
     const quantity = Math.max(0, parseNumericValue(row?.[5], 1));
     const unitPrice = Math.max(0, parseNumericValue(row?.[6], 0));
     const totalPrice = calculateProductTotal(quantity, unitPrice);
-    const photoUrl = String(row?.[8] ?? '').trim();
+    const rawPhotoUrl = String(row?.[8] ?? '').trim();
+    const photoUrl = normalizePhotoUrl(rawPhotoUrl);
+    if (rawPhotoUrl !== photoUrl) wasHealed = true;
 
     const rawChecked = row?.[9];
     const checked = parseBooleanValue(rawChecked);
