@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { parseSpanishVoiceCommand } from './voiceCommands';
+import {
+  findBestProductMatch,
+  parseSpanishVoiceCommand,
+  parseSpanishVoiceCommands,
+} from './voiceCommands';
 
 describe('parseSpanishVoiceCommand', () => {
   it('parses add commands with quantity, price, and category', () => {
@@ -10,6 +14,24 @@ describe('parseSpanishVoiceCommand', () => {
       unitPrice: 1.45,
       categoryHint: 'lácteos',
     });
+  });
+
+  it('parses compound commands referencing the same product', () => {
+    expect(
+      parseSpanishVoiceCommands('desmarca la arena y aumenta a 5 la cantidad')
+    ).toEqual([
+      { type: 'uncheck', query: 'arena' },
+      { type: 'updateQuantity', query: 'arena', quantity: 5 },
+    ]);
+  });
+
+  it('matches singular/plural product names to avoid duplicates', () => {
+    const products = [
+      { id: 'p8', name: 'Arena para gato NutraPro (bolsa 4 kg)' },
+      { id: 'p1', name: 'DogTown Pavo (bolsa 1 kg)' },
+    ];
+    expect(findBestProductMatch(products, 'arenas para gato')?.id).toBe('p8');
+    expect(findBestProductMatch(products, 'arena')?.id).toBe('p8');
   });
 
   it('parses check and uncheck commands', () => {
