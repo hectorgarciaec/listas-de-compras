@@ -165,7 +165,7 @@ function parseSingleClause(rawClause: string, contextQuery?: string): VoiceActio
     }
   }
 
-  // 6. Explicit price update
+  // 6. Explicit price update (both orders: "cambia precio de X a 2.5" and "cambia a 2.5 el precio de X")
   const priceMatch = lower.match(
     /^(?:cambia|cambiar|actualiza|actualizar|pon|poner)\s+(?:el\s+)?precio\s+(?:de|del|de la)\s+(.+?)\s+(?:a|en)\s+\$?(\d+(?:[.,]\d+)?)/
   );
@@ -175,11 +175,31 @@ function parseSingleClause(rawClause: string, contextQuery?: string): VoiceActio
       return { type: 'updatePrice', query: cleanText(priceMatch[1]), price };
     }
   }
+  const priceReversedMatch = lower.match(
+    /^(?:cambia|cambiar|actualiza|actualizar|sube|subir|baja|bajar|pon|poner)\s+(?:a|en)\s+\$?(\d+(?:[.,]\d+)?)\s+(?:el\s+)?precio\s+(?:de|del|de la)\s+(.+)$/
+  );
+  if (priceReversedMatch?.[1] && priceReversedMatch?.[2]) {
+    const price = parseSpokenNumber(priceReversedMatch[1]);
+    if (price !== null) {
+      return { type: 'updatePrice', query: cleanText(priceReversedMatch[2]), price };
+    }
+  }
 
-  // 7. Explicit quantity update ("aumenta arena a 5", "cambia la cantidad de huevos a 3")
+  // 7. Explicit quantity update (both orders: "aumenta aguacates a 5" and "aumente a 5 la cantidad de aguacates")
+  const qtyReversedMatch = lower.match(
+    new RegExp(
+      `^(?:cambia|cambie|cambiar|actualiza|actualice|actualizar|aumenta|aumente|aumentar|sube|suba|subir|baja|baje|bajar|pon|ponga|poner)\\s+(?:a|en)\\s+${NUM_PATTERN}\\s+(?:la\\s+cantidad\\s+(?:de|del|de la)\\s+|el\\s+n[uú]mero\\s+(?:de|del|de la)\\s+)?(.+)$`
+    )
+  );
+  if (qtyReversedMatch?.[1] && qtyReversedMatch?.[2]) {
+    const qty = parseSpokenNumber(qtyReversedMatch[1]);
+    if (qty !== null) {
+      return { type: 'updateQuantity', query: cleanText(qtyReversedMatch[2]), quantity: qty };
+    }
+  }
   const qtyMatch = lower.match(
     new RegExp(
-      `^(?:cambia|cambiar|actualiza|actualizar|aumenta|aumentar|sube|subir|baja|bajar|pon|poner)\\s+(?:la\\s+cantidad\\s+(?:de|del|de la)\\s+)?(.+?)\\s+(?:a|en)\\s+${NUM_PATTERN}$`
+      `^(?:cambia|cambie|cambiar|actualiza|actualice|actualizar|aumenta|aumente|aumentar|sube|suba|subir|baja|baje|bajar|pon|ponga|poner)\\s+(?:la\\s+cantidad\\s+(?:de|del|de la)\\s+)?(.+?)\\s+(?:a|en)\\s+${NUM_PATTERN}$`
     )
   );
   if (qtyMatch?.[1] && qtyMatch?.[2]) {

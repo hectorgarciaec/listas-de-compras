@@ -248,8 +248,9 @@ export const VoiceButton: React.FC<VoiceButtonProps> = ({ onRequestDeleteProduct
       }
 
       showToast(result.reply || 'Realizado');
-    } catch {
-      // Fallback cleanly to upgraded local multi-action parser if Gemini API fails
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Error llamando a Gemini';
+      showToast(`${reason} — usando modo local.`);
       await executeLocalCommands(transcript);
     } finally {
       setProcessing(false);

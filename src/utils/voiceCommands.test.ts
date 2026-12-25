@@ -56,6 +56,11 @@ describe('parseSpanishVoiceCommand', () => {
       query: 'huevos',
       quantity: 3,
     });
+    expect(parseSpanishVoiceCommand('aumente a 5 la cantidad de aguacates')).toEqual({
+      type: 'updateQuantity',
+      query: 'aguacates',
+      quantity: 5,
+    });
   });
 
   it('parses delete commands', () => {
