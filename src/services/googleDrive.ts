@@ -92,19 +92,21 @@ export async function listShoppingSpreadsheets(): Promise<{
   owned: DriveFileMeta[];
   sharedWithMe: DriveFileMeta[];
 }> {
-  const baseFilter = [
-    `mimeType = 'application/vnd.google-apps.spreadsheet'`,
-    `trashed = false`,
-    `(appProperties has { key='${APP_PROPERTY_KEY}' and value='${APP_PROPERTY_VALUE}' } or name contains '${LIST_FILE_PREFIX}')`,
-  ].join(' and ');
-
   const fields = 'files(id,name,mimeType,shared,owners(displayName,emailAddress),appProperties)';
+  const matchesApp = (f: DriveFileMeta) =>
+    f.appProperties?.[APP_PROPERTY_KEY] === APP_PROPERTY_VALUE ||
+    f.name.startsWith(LIST_FILE_PREFIX);
+
   const [ownedRes, sharedRes] = await Promise.all([
     driveFetch(
-      `${DRIVE_API}/files?q=${encodeURIComponent(`(${baseFilter}) and 'me' in owners`)}&fields=${encodeURIComponent(fields)}&pageSize=100`
+      `${DRIVE_API}/files?q=${encodeURIComponent(
+        `mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false and 'me' in owners`
+      )}&fields=${encodeURIComponent(fields)}&pageSize=100`
     ),
     driveFetch(
-      `${DRIVE_API}/files?q=${encodeURIComponent(`(${baseFilter}) and sharedWithMe = true`)}&fields=${encodeURIComponent(fields)}&pageSize=100`
+      `${DRIVE_API}/files?q=${encodeURIComponent(
+        `mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false and sharedWithMe = true`
+      )}&fields=${encodeURIComponent(fields)}&pageSize=100`
     ),
   ]);
 
@@ -112,8 +114,8 @@ export async function listShoppingSpreadsheets(): Promise<{
   const sharedData = (await sharedRes.json()) as { files?: DriveFileMeta[] };
 
   return {
-    owned: ownedData.files ?? [],
-    sharedWithMe: sharedData.files ?? [],
+    owned: (ownedData.files ?? []).filter(matchesApp),
+    sharedWithMe: (sharedData.files ?? []).filter(matchesApp),
   };
 }
 

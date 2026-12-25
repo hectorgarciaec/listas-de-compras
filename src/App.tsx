@@ -67,14 +67,14 @@ export default function App() {
     void initialize();
   }, [initialize]);
 
-  // Lightweight polling every 18s when app is in foreground (collaborators + Gemini changes)
+  // Fast polling every 5s when app is in foreground so Gemini/collaborator edits appear almost immediately
   useEffect(() => {
     if (!user || isDemoMode) return;
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible' && navigator.onLine) {
         void syncNow();
       }
-    }, 18_000);
+    }, 5_000);
     return () => clearInterval(interval);
   }, [user, isDemoMode, syncNow]);
 

@@ -211,8 +211,19 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Right: + (New List) -> Mail (invitations) -> User Google Photo (Logout menu) */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Right: Sync now -> + (New List) -> Mail (invitations) -> User Google Photo (Logout menu) */}
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => void syncNow()}
+            aria-label="Sincronizar ahora"
+            data-testid="sync-now-btn"
+            title="Sincronizar ahora"
+            className="p-2 rounded-xl text-slate-600 hover:bg-slate-100 active:bg-slate-200 transition-colors"
+          >
+            <RefreshCw className={`w-4 h-4 ${syncState === 'syncing' ? 'animate-spin text-teal-700' : ''}`} />
+          </button>
+
           <button
             type="button"
             onClick={onOpenNewList}
