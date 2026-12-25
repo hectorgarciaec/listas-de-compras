@@ -1,11 +1,12 @@
-import React, { useRef, useState } from 'react';
-import { Mic, MicOff, Sparkles } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Mic, MicOff, Send, Settings, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import { findBestProductMatch } from '../utils/voiceCommands';
 import {
-  findBestProductMatch,
-  normalizeForSearch,
-  parseSpanishVoiceCommands,
-} from '../utils/voiceCommands';
-import { getGeminiApiKey, interpretWithGemini, setGeminiApiKey } from '../services/geminiVoice';
+  chatWithGemini,
+  getGeminiApiKey,
+  setGeminiApiKey,
+  type GeminiMessage,
+} from '../services/geminiVoice';
 import { useShoppingStore } from '../store/useShoppingStore';
 import type { ProductItem } from '../types/shopping';
 
@@ -40,168 +41,143 @@ interface VoiceButtonProps {
   onRequestDeleteProduct: (product: ProductItem) => void;
 }
 
+function speakSpanish(text: string, enabled: boolean) {
+  if (!enabled || !('speechSynthesis' in window) || !text.trim()) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'es-US';
+    utter.rate = 1.05;
+    const voices = window.speechSynthesis.getVoices();
+    const spanishVoice =
+      voices.find((v) => v.lang.startsWith('es-EC') || v.lang.startsWith('es-MX')) ||
+      voices.find((v) => v.lang.startsWith('es'));
+    if (spanishVoice) utter.voice = spanishVoice;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // Ignore TTS failures gracefully
+  }
+}
+
 export const VoiceButton: React.FC<VoiceButtonProps> = ({ onRequestDeleteProduct }) => {
   const {
     lists,
     activeListId,
     activeStoreName,
+    selectStore,
+    addStore,
     addProduct,
     addOrReuseCategory,
     updateProduct,
+    uncheckAllCheckedProducts,
     showToast,
   } = useShoppingStore();
 
+  const [open, setOpen] = useState(false);
   const [listening, setListening] = useState(false);
-  const [processing, setProcessing] = useState(false);
-  const [showKeyModal, setShowKeyModal] = useState(false);
+  const [thinking, setThinking] = useState(false);
+  const [speakEnabled, setSpeakEnabled] = useState(true);
+  const [messages, setMessages] = useState<GeminiMessage[]>([]);
+  const [textDraft, setTextDraft] = useState('');
+  const [showSettings, setShowSettings] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState('');
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [hasKey, setHasKey] = useState(false);
 
-  const executeLocalCommands = async (transcript: string) => {
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const scrollEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    void getGeminiApiKey().then((k) => setHasKey(k.length > 0));
+  }, [open, showSettings]);
+
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, thinking]);
+
+  const stopListening = () => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore
+      }
+      recognitionRef.current = null;
+    }
+    setListening(false);
+  };
+
+  const handleClose = () => {
+    stopListening();
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    setOpen(false);
+    setShowSettings(false);
+  };
+
+  const sendToGemini = async (userText: string) => {
+    const clean = userText.trim();
+    if (!clean) return;
+
     const activeList = lists.find((l) => l.id === activeListId);
     if (!activeList || !activeStoreName) {
       showToast('Selecciona una lista y tienda primero.');
       return;
     }
 
-    const storeProducts = activeList.products.filter(
-      (p) => p.storeName.toLowerCase() === activeStoreName.toLowerCase()
-    );
-    const storeCats = activeList.categories.filter(
-      (c) => c.storeName.toLowerCase() === activeStoreName.toLowerCase()
-    );
+    const apiKey = await getGeminiApiKey();
+    if (!apiKey) {
+      setShowSettings(true);
+      setMessages((prev) => [
+        ...prev,
+        { role: 'user', text: clean },
+        {
+          role: 'model',
+          text: 'Falta tu API Key de Gemini. Pégala aquí en configuración (es gratis en AI Studio) para conversar libremente.',
+        },
+      ]);
+      return;
+    }
 
-    const commands = parseSpanishVoiceCommands(transcript);
-    let executed = 0;
-    const summary: string[] = [];
+    const nextHistory: GeminiMessage[] = [...messages, { role: 'user', text: clean }];
+    setMessages(nextHistory);
+    setTextDraft('');
+    setThinking(true);
 
-    for (const cmd of commands) {
-      if (cmd.type === 'check' || cmd.type === 'uncheck') {
-        const target =
-          findBestProductMatch(storeProducts, cmd.query) ||
-          findBestProductMatch(activeList.products, cmd.query);
-        if (target) {
-          updateProduct(target.id, { checked: cmd.type === 'check' });
-          summary.push(cmd.type === 'check' ? `✓ ${target.name}` : `↺ ${target.name}`);
-          executed++;
+    try {
+      const result = await chatWithGemini({
+        apiKey,
+        userMessage: clean,
+        history: messages,
+        activeList,
+        activeStoreName,
+      });
+
+      // Execute all returned actions immediately (no confirmation walls!)
+      for (const act of result.actions) {
+        const targetStore = act.storeName?.trim() || activeStoreName;
+        const storeProducts = activeList.products.filter(
+          (p) => p.storeName.toLowerCase() === targetStore.toLowerCase()
+        );
+        const storeCats = activeList.categories.filter(
+          (c) => c.storeName.toLowerCase() === targetStore.toLowerCase()
+        );
+
+        if (act.action === 'switch_store' && act.storeName) {
+          selectStore(act.storeName);
+          continue;
         }
-        continue;
-      }
-
-      if (cmd.type === 'delete') {
-        const target =
-          findBestProductMatch(storeProducts, cmd.query) ||
-          findBestProductMatch(activeList.products, cmd.query);
-        if (target) {
-          onRequestDeleteProduct(target);
-          executed++;
+        if (act.action === 'add_store' && act.storeName) {
+          addStore(act.storeName);
+          continue;
         }
-        continue;
-      }
-
-      if (cmd.type === 'updatePrice') {
-        const target =
-          findBestProductMatch(storeProducts, cmd.query) ||
-          findBestProductMatch(activeList.products, cmd.query);
-        if (target) {
-          updateProduct(target.id, { unitPrice: cmd.price });
-          summary.push(`${target.name} → $${cmd.price.toFixed(2)}`);
-          executed++;
+        if (act.action === 'add_category' && act.categoryName) {
+          addOrReuseCategory(act.categoryName, targetStore);
+          continue;
         }
-        continue;
-      }
-
-      if (cmd.type === 'updateQuantity') {
-        const target =
-          findBestProductMatch(storeProducts, cmd.query) ||
-          findBestProductMatch(activeList.products, cmd.query);
-        if (target) {
-          updateProduct(target.id, { quantity: cmd.quantity });
-          summary.push(`${target.name} → cant. ${cmd.quantity}`);
-          executed++;
-        }
-        continue;
-      }
-
-      if (cmd.type === 'add') {
-        // Smart deduplication: if a matching product already exists in this store, UPDATE it!
-        const existing = findBestProductMatch(storeProducts, cmd.name);
-        if (existing) {
-          updateProduct(existing.id, {
-            quantity: cmd.quantity,
-            checked: false,
-            ...(cmd.unitPrice > 0 ? { unitPrice: cmd.unitPrice } : {}),
-          });
-          summary.push(`Actualizado: ${existing.name} → cant. ${cmd.quantity}`);
-          executed++;
+        if (act.action === 'uncheck_all') {
+          uncheckAllCheckedProducts();
           continue;
         }
 
-        let categoryName = storeCats[0]?.name || 'General';
-        if (cmd.categoryHint) {
-          const hintNorm = normalizeForSearch(cmd.categoryHint);
-          const match = storeCats.find((c) => normalizeForSearch(c.name).includes(hintNorm));
-          if (match) {
-            categoryName = match.name;
-          } else {
-            categoryName = cmd.categoryHint.charAt(0).toUpperCase() + cmd.categoryHint.slice(1);
-            addOrReuseCategory(categoryName, activeStoreName);
-          }
-        } else if (storeCats.length === 0) {
-          addOrReuseCategory(categoryName, activeStoreName);
-        }
-
-        await addProduct({
-          storeName: activeStoreName,
-          categoryName,
-          name: cmd.name,
-          quantity: cmd.quantity,
-          unitPrice: cmd.unitPrice,
-        });
-        summary.push(`+ ${cmd.quantity}× ${cmd.name}`);
-        executed++;
-      }
-    }
-
-    if (executed > 0) {
-      showToast(summary.length > 0 ? summary.join(' · ') : 'Realizado');
-    } else {
-      showToast(`No entendí: "${transcript}"`);
-    }
-  };
-
-  const handleCommand = async (transcript: string) => {
-    const activeList = lists.find((l) => l.id === activeListId);
-    if (!activeList || !activeStoreName) {
-      showToast('Selecciona una lista y tienda primero.');
-      return;
-    }
-
-    const geminiKey = await getGeminiApiKey();
-    if (!geminiKey) {
-      await executeLocalCommands(transcript);
-      return;
-    }
-
-    setProcessing(true);
-    try {
-      const storeProducts = activeList.products.filter(
-        (p) => p.storeName.toLowerCase() === activeStoreName.toLowerCase()
-      );
-      const storeCats = activeList.categories.filter(
-        (c) => c.storeName.toLowerCase() === activeStoreName.toLowerCase()
-      );
-
-      const result = await interpretWithGemini({
-        apiKey: geminiKey,
-        transcript,
-        storeName: activeStoreName,
-        categories: storeCats,
-        products: storeProducts,
-      });
-
-      for (const act of result.actions) {
         const targetById = act.productId
           ? activeList.products.find((p) => p.id === act.productId)
           : undefined;
@@ -234,10 +210,10 @@ export const VoiceButton: React.FC<VoiceButtonProps> = ({ onRequestDeleteProduct
           } else {
             const catName = act.categoryName || storeCats[0]?.name || 'General';
             if (!storeCats.some((c) => c.name.toLowerCase() === catName.toLowerCase())) {
-              addOrReuseCategory(catName, activeStoreName);
+              addOrReuseCategory(catName, targetStore);
             }
             await addProduct({
-              storeName: activeStoreName,
+              storeName: targetStore,
               categoryName: catName,
               name: act.name,
               quantity: act.quantity ?? 1,
@@ -247,28 +223,32 @@ export const VoiceButton: React.FC<VoiceButtonProps> = ({ onRequestDeleteProduct
         }
       }
 
-      showToast(result.reply || 'Realizado');
+      setMessages((prev) => [...prev, { role: 'model', text: result.reply }]);
+      speakSpanish(result.reply, speakEnabled);
     } catch (err) {
-      const reason = err instanceof Error ? err.message : 'Error llamando a Gemini';
-      showToast(`${reason} — usando modo local.`);
-      await executeLocalCommands(transcript);
+      const msg = err instanceof Error ? err.message : 'Error conectando con Gemini.';
+      setMessages((prev) => [
+        ...prev,
+        { role: 'model', text: `No pude conectar con Gemini: ${msg}` },
+      ]);
     } finally {
-      setProcessing(false);
+      setThinking(false);
     }
   };
 
-  const toggleListen = () => {
+  const startListening = () => {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
-      showToast('Tu navegador no soporta dictado por voz. Usa Chrome o Safari.');
+      showToast('Tu navegador no soporta voz. Puedes escribirle aquí mismo a Gemini.');
       return;
     }
 
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
+    if (listening) {
+      stopListening();
       return;
     }
+
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
 
     const rec = new SpeechRec();
     rec.lang = 'es-EC';
@@ -278,12 +258,12 @@ export const VoiceButton: React.FC<VoiceButtonProps> = ({ onRequestDeleteProduct
     rec.onresult = (event) => {
       const transcript = event.results?.[0]?.[0]?.transcript?.trim();
       if (transcript) {
-        void handleCommand(transcript);
+        void sendToGemini(transcript);
       }
     };
     rec.onerror = (err) => {
       if (err.error !== 'no-speech' && err.error !== 'aborted') {
-        showToast('No se pudo escuchar el micrófono. Revisa los permisos.');
+        showToast('Revisa el permiso del micrófono en tu navegador.');
       }
       setListening(false);
     };
@@ -300,88 +280,196 @@ export const VoiceButton: React.FC<VoiceButtonProps> = ({ onRequestDeleteProduct
     }
   };
 
-  const openGeminiKeyModal = async () => {
-    setApiKeyDraft(await getGeminiApiKey());
-    setShowKeyModal(true);
+  const handleOpenAssistant = () => {
+    setOpen(true);
+    void getGeminiApiKey().then((key) => {
+      setHasKey(key.length > 0);
+      if (key.length > 0) {
+        startListening();
+      } else {
+        setShowSettings(true);
+      }
+    });
   };
 
   return (
     <>
       <button
         type="button"
-        onClick={toggleListen}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          void openGeminiKeyModal();
-        }}
-        onTouchStart={() => {
-          longPressTimerRef.current = setTimeout(() => {
-            void openGeminiKeyModal();
-          }, 700);
-        }}
-        onTouchEnd={() => {
-          if (longPressTimerRef.current) {
-            clearTimeout(longPressTimerRef.current);
-            longPressTimerRef.current = null;
-          }
-        }}
-        aria-label={listening ? 'Detener dictado por voz' : 'Hablar comando con IA'}
-        title="Toca para hablar · Mantén presionado para configurar Gemini API Key"
+        onClick={handleOpenAssistant}
+        aria-label="Hablar con Gemini"
+        title="Asistente de voz Gemini"
         data-testid="voice-command-btn"
-        className={`p-2 rounded-xl transition-all ${
-          listening
-            ? 'bg-red-500 text-white animate-pulse shadow-sm'
-            : processing
-            ? 'bg-teal-100 text-teal-800 animate-pulse'
-            : 'text-slate-600 hover:bg-slate-100 active:bg-slate-200'
-        }`}
+        className="p-2 rounded-xl text-teal-700 hover:bg-teal-50 active:bg-teal-100 transition-colors"
       >
-        {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+        <Mic className="w-4 h-4" />
       </button>
 
-      {showKeyModal && (
+      {open && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
-          onClick={() => setShowKeyModal(false)}
+          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={handleClose}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-white rounded-3xl p-5 shadow-2xl border border-slate-200 space-y-3"
+            data-testid="gemini-voice-modal"
+            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 max-h-[82vh] flex flex-col overflow-hidden safe-pb"
           >
-            <div className="flex items-center gap-2 text-slate-900">
-              <Sparkles className="w-5 h-5 text-teal-700" />
-              <h3 className="text-base font-bold">Voz con IA de Gemini</h3>
+            {/* Header */}
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles className="w-4 h-4 text-teal-700 shrink-0" />
+                <span className="text-sm font-bold text-slate-900 truncate">
+                  Asistente Gemini
+                </span>
+                <span
+                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${
+                    hasKey ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {hasKey ? 'Activo' : 'Sin key'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setSpeakEnabled((v) => !v)}
+                  aria-label={speakEnabled ? 'Silenciar voz' : 'Activar voz'}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                >
+                  {speakEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void getGeminiApiKey().then((k) => setApiKeyDraft(k));
+                    setShowSettings((v) => !v);
+                  }}
+                  aria-label="Configurar API Key"
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  aria-label="Cerrar asistente"
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              Pega tu API Key gratuita de Google AI Studio para que el micrófono entienda lenguaje natural fluido y ejecute cambios al instante sin confirmaciones ni duplicados.
-            </p>
-            <input
-              type="password"
-              value={apiKeyDraft}
-              onChange={(e) => setApiKeyDraft(e.target.value)}
-              placeholder="AIzaSy..."
-              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none"
-            />
-            <div className="flex gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setShowKeyModal(false)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void setGeminiApiKey(apiKeyDraft);
-                  setShowKeyModal(false);
-                  showToast(
-                    apiKeyDraft.trim() ? 'Gemini AI activado en el micrófono.' : 'Modo voz local activo.'
-                  );
+
+            {/* Settings panel for Gemini API Key */}
+            {showSettings && (
+              <div className="px-4 py-3 bg-teal-50/70 border-b border-teal-100 space-y-2">
+                <p className="text-xs text-teal-900 leading-snug">
+                  Pega tu API Key gratuita de <strong>aistudio.google.com/apikey</strong> para hablar de forma fluida con Gemini 2.5 Flash.
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    value={apiKeyDraft}
+                    onChange={(e) => setApiKeyDraft(e.target.value)}
+                    placeholder="AIzaSy..."
+                    className="flex-1 rounded-xl border border-teal-300 bg-white px-3 py-2 text-xs focus:border-teal-600 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void setGeminiApiKey(apiKeyDraft).then(() => {
+                        setHasKey(apiKeyDraft.trim().length > 0);
+                        setShowSettings(false);
+                        showToast('API Key guardada.');
+                      });
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold"
+                  >
+                    Guardar
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Conversation history */}
+            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2.5 min-h-[160px] max-h-[45vh]">
+              {messages.length === 0 ? (
+                <div className="text-center py-6 space-y-1.5">
+                  <p className="text-sm font-medium text-slate-700">
+                    Háblame como en una conversación normal
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    Ej: &ldquo;Quítale el tachado a la arena y súbela a 5&rdquo;, &ldquo;¿Cuánto llevo en Titán?&rdquo;, &ldquo;Agrega 2 panes&rdquo;.
+                  </p>
+                </div>
+              ) : (
+                messages.map((m, idx) => (
+                  <div
+                    key={idx}
+                    className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  >
+                    <div
+                      className={`max-w-[85%] px-3.5 py-2 rounded-2xl text-xs leading-relaxed ${
+                        m.role === 'user'
+                          ? 'bg-teal-700 text-white rounded-br-sm'
+                          : 'bg-slate-100 text-slate-800 rounded-bl-sm'
+                      }`}
+                    >
+                      {m.text}
+                    </div>
+                  </div>
+                ))
+              )}
+
+              {thinking && (
+                <div className="flex justify-start">
+                  <div className="px-3.5 py-2 rounded-2xl bg-slate-100 text-slate-500 text-xs animate-pulse">
+                    Pensando...
+                  </div>
+                </div>
+              )}
+              <div ref={scrollEndRef} />
+            </div>
+
+            {/* Bottom input bar: text + big mic button */}
+            <div className="px-3 py-3 border-t border-slate-100 flex items-center gap-2">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void sendToGemini(textDraft);
                 }}
-                className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-semibold"
+                className="flex-1 flex items-center gap-1.5 bg-slate-100 rounded-2xl px-3 py-1.5"
               >
-                Guardar
+                <input
+                  type="text"
+                  value={textDraft}
+                  onChange={(e) => setTextDraft(e.target.value)}
+                  placeholder="Escribe o pulsa el micrófono..."
+                  className="flex-1 bg-transparent text-xs text-slate-800 focus:outline-none py-1"
+                />
+                {textDraft.trim() && (
+                  <button
+                    type="submit"
+                    aria-label="Enviar"
+                    className="p-1.5 rounded-xl bg-teal-700 text-white"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </form>
+
+              <button
+                type="button"
+                onClick={startListening}
+                aria-label={listening ? 'Detener' : 'Hablar'}
+                className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 transition-all shadow-sm ${
+                  listening
+                    ? 'bg-red-500 text-white animate-pulse scale-105'
+                    : 'bg-teal-700 hover:bg-teal-800 text-white'
+                }`}
+              >
+                {listening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
               </button>
             </div>
           </div>

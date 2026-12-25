@@ -1,16 +1,34 @@
-import type { CategoryItem, ProductItem } from '../types/shopping';
+import type { ShoppingListData } from '../types/shopping';
+import { calculateStoreTotal, formatUSD } from '../utils/calculations';
 import { loadStorageItem, saveStorageItem } from '../utils/storage';
 
 const GEMINI_KEY_STORAGE = 'shopping_app_gemini_api_key';
 
 export interface GeminiActionItem {
-  action: 'add' | 'check' | 'uncheck' | 'update_quantity' | 'update_price' | 'rename' | 'delete';
+  action:
+    | 'add'
+    | 'check'
+    | 'uncheck'
+    | 'update_quantity'
+    | 'update_price'
+    | 'rename'
+    | 'delete'
+    | 'switch_store'
+    | 'add_store'
+    | 'add_category'
+    | 'uncheck_all';
   productId?: string;
   name?: string;
   newName?: string;
   quantity?: number;
   unitPrice?: number;
   categoryName?: string;
+  storeName?: string;
+}
+
+export interface GeminiMessage {
+  role: 'user' | 'model';
+  text: string;
 }
 
 export interface GeminiCommandResult {
@@ -30,56 +48,84 @@ export async function setGeminiApiKey(key: string): Promise<void> {
 }
 
 /**
- * Sends a natural Spanish voice/text instruction to Gemini 2.5 Flash
- * with the current store's categories and products, returning structured
- * actions to apply IMMEDIATELY without confirmation walls or duplicates.
+ * Full conversational Gemini 2.5 Flash assistant for shopping lists.
+ * Understands ANY natural Spanish phrasing, maintains conversation history,
+ * sees ALL stores/categories/products/totals, answers questions, AND executes
+ * one or multiple actions immediately without confirmation walls.
  */
-export async function interpretWithGemini(params: {
+export async function chatWithGemini(params: {
   apiKey: string;
-  transcript: string;
-  storeName: string;
-  categories: CategoryItem[];
-  products: ProductItem[];
+  userMessage: string;
+  history: GeminiMessage[];
+  activeList: ShoppingListData;
+  activeStoreName: string;
 }): Promise<GeminiCommandResult> {
-  const { apiKey, transcript, storeName, categories, products } = params;
+  const { apiKey, userMessage, history, activeList, activeStoreName } = params;
 
-  const catList = categories.map((c) => c.name).join(', ') || 'General';
-  const prodList = products
+  const storeSummary = activeList.stores
+    .map((s) => `${s.name} (total pendiente: ${formatUSD(calculateStoreTotal(activeList.products, s.name))})`)
+    .join('; ');
+
+  const categoriesByStore = activeList.stores
+    .map((s) => {
+      const cats = activeList.categories
+        .filter((c) => c.storeName.toLowerCase() === s.name.toLowerCase())
+        .map((c) => c.name)
+        .join(', ');
+      return `- ${s.name}: [${cats || 'sin categorías'}]`;
+    })
+    .join('\n');
+
+  const productsJson = activeList.products
     .map(
       (p) =>
-        `{"id":"${p.id}","cat":"${p.categoryName}","name":"${p.name}","qty":${p.quantity},"unit":${p.unitPrice},"checked":${p.checked}}`
+        `{"id":"${p.id}","tienda":"${p.storeName}","cat":"${p.categoryName}","nombre":"${p.name}","cant":${p.quantity},"pUnit":${p.unitPrice},"tachado":${p.checked}}`
     )
     .join('\n');
 
-  const prompt = `Eres el asistente de voz de una app de listas de compras en español.
-Tienda activa: "${storeName}".
-Categorías existentes: [${catList}].
-Productos actuales en esta tienda:
-${prodList || '(ninguno)'}
+  const systemInstruction = `Eres el asistente de voz conversacional de una app móvil de listas de compras en español.
+Puedes hablar con total naturalidad, entender CUALQUIER forma de decir las cosas (sin frases rígidas), responder preguntas sobre la lista, y ejecutar cambios reales de inmediato sin pedir confirmación.
 
-Instrucción del usuario: "${transcript}"
+Estado actual de la lista "${activeList.name}":
+- Tienda abierta en pantalla: "${activeStoreName}"
+- Tiendas y totales (sin tachados): ${storeSummary || 'ninguna'}
+- Categorías por tienda:
+${categoriesByStore || '(ninguna)'}
+- Productos actuales:
+${productsJson || '(vacía)'}
 
-Responde ÚNICAMENTE con un objeto JSON válido (sin markdown, sin texto extra) con esta forma exacta:
+Responde SIEMPRE únicamente con un objeto JSON válido (sin markdown):
 {
   "actions": [
     {
-      "action": "add" | "check" | "uncheck" | "update_quantity" | "update_price" | "rename" | "delete",
-      "productId": "ID exacto del producto si ya existe",
-      "name": "Nombre del producto (si es nuevo o para buscar)",
-      "newName": "Nuevo nombre si action=rename",
+      "action": "add" | "check" | "uncheck" | "update_quantity" | "update_price" | "rename" | "delete" | "switch_store" | "add_store" | "add_category" | "uncheck_all",
+      "productId": "id exacto si existe",
+      "storeName": "nombre de tienda (por defecto la tienda activa)",
+      "categoryName": "categoría exacta o nueva",
+      "name": "nombre del producto",
+      "newName": "nuevo nombre si action=rename",
       "quantity": 5,
-      "unitPrice": 1.45,
-      "categoryName": "Categoría exacta existente o nueva"
+      "unitPrice": 1.45
     }
   ],
-  "reply": "Confirmación ultra corta (ej: Realizado)"
+  "reply": "Respuesta natural, breve y directa en español (ideal para leer en voz alta)."
 }
 
-REGLAS CRÍTICAS:
-1. Puedes devolver MÚLTIPLES acciones en el array para frases compuestas (ej: "desmarca la arena y sube la cantidad a 5" -> [uncheck, update_quantity]).
-2. NUNCA dupliques un producto que ya existe. Si el usuario dice "agrega 5 arenas" y ya existe "Arena para gato NutraPro", usa "action":"update_quantity" con su "productId" exacto (o desmárcalo si corresponde).
-3. Cantidad es SIEMPRE un número puro.
-4. Si un producto no existe y piden agregarlo, usa "action":"add" eligiendo la categoría más lógica.`;
+REGLAS:
+1. Si el usuario solo hace una pregunta (ej. "¿cuánto llevo en Titán?", "¿qué me falta en frutas?"), devuelve "actions": [] y responde la duda con precisión en "reply".
+2. Si pide varios cambios en una sola frase (ej. "quita el tachado a la arena y déjala en 5"), devuelve TODAS las acciones en el array.
+3. NUNCA dupliques productos existentes: si el producto ya existe en la tienda, usa "update_quantity", "update_price", "check" o "uncheck" con su "productId" exacto.
+4. "quantity" es siempre un número puro.
+5. Si no especifican tienda, busca primero en la tienda activa ("${activeStoreName}") y luego en las demás tiendas.
+6. Mantén "reply" corto, cálido y natural (1 o 2 frases máximo). Si solo piden confirmar una edición sencilla, responde "Listo" + resumen mínimo.`;
+
+  const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [
+    ...history.slice(-8).map((m) => ({
+      role: m.role,
+      parts: [{ text: m.text }],
+    })),
+    { role: 'user', parts: [{ text: userMessage }] },
+  ];
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
     apiKey
@@ -89,17 +135,18 @@ REGLAS CRÍTICAS:
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
+      system_instruction: { parts: [{ text: systemInstruction }] },
+      contents,
       generationConfig: {
-        temperature: 0.1,
+        temperature: 0.2,
         responseMimeType: 'application/json',
       },
     }),
   });
 
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Gemini API (${res.status}): ${text.slice(0, 140)}`);
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Gemini (${res.status}): ${errText.slice(0, 160)}`);
   }
 
   const data = (await res.json()) as {
@@ -112,6 +159,9 @@ REGLAS CRÍTICAS:
 
   return {
     actions: Array.isArray(parsed.actions) ? parsed.actions : [],
-    reply: typeof parsed.reply === 'string' && parsed.reply.trim() ? parsed.reply.trim() : 'Realizado',
+    reply:
+      typeof parsed.reply === 'string' && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : 'Listo.',
   };
 }
