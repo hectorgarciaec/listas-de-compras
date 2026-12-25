@@ -190,7 +190,7 @@ export default function App() {
       )}
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-3xl mx-auto px-3 py-3 space-y-3">
+      <main className="flex-1 w-full max-w-3xl mx-auto px-3 pt-3 pb-16 space-y-3">
         {!activeList ? (
           <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center mt-6">
             <ShoppingBag className="w-10 h-10 text-teal-700 mx-auto mb-3 opacity-80" />
@@ -272,17 +272,17 @@ export default function App() {
         )}
       </main>
 
-      {/* Floating scroll-to-top button */}
+      {/* Floating scroll-to-top button (compact, bottom-center so it never blocks row checkboxes) */}
       {showScrollTop && (
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           aria-label="Ir arriba"
           data-testid="scroll-to-top-btn"
-          className="fixed right-4 bottom-6 z-40 w-11 h-11 rounded-full bg-teal-700 hover:bg-teal-800 active:scale-95 text-white shadow-lg shadow-teal-900/25 flex items-center justify-center transition-all"
+          className="fixed left-1/2 -translate-x-1/2 bottom-4 z-40 w-9 h-9 rounded-full bg-teal-700/95 hover:bg-teal-800 active:scale-95 text-white shadow-md shadow-teal-900/20 flex items-center justify-center transition-all"
           style={{ marginBottom: 'env(safe-area-inset-bottom, 0px)' }}
         >
-          <ArrowUp className="w-5 h-5" strokeWidth={2.5} />
+          <ArrowUp className="w-4 h-4" strokeWidth={2.5} />
         </button>
       )}
 
