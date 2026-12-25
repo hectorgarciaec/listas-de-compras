@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { isListActivelyShared } from '../utils/calculations';
 import { useShoppingStore } from '../store/useShoppingStore';
+import { VoiceButton } from './VoiceButton';
+import type { ProductItem } from '../types/shopping';
 
 interface HeaderProps {
   onOpenListSelector: () => void;
@@ -26,6 +28,7 @@ interface HeaderProps {
   onOpenShareList: () => void;
   onOpenRenameList: () => void;
   onOpenDeleteList: () => void;
+  onRequestDeleteProduct: (product: ProductItem) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -37,6 +40,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenShareList,
   onOpenRenameList,
   onOpenDeleteList,
+  onRequestDeleteProduct,
 }) => {
   const {
     user,
@@ -211,8 +215,10 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Right: Sync now -> + (New List) -> Mail (invitations) -> User Google Photo (Logout menu) */}
-        <div className="flex items-center gap-1 shrink-0">
+        {/* Right: Voice -> Sync now -> + (New List) -> Mail (invitations) -> User Google Photo */}
+        <div className="flex items-center gap-0.5 shrink-0">
+          <VoiceButton onRequestDeleteProduct={onRequestDeleteProduct} />
+
           <button
             type="button"
             onClick={() => void syncNow()}

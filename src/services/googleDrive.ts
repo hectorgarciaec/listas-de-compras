@@ -26,7 +26,7 @@ async function driveFetch(url: string, init: RequestInit = {}): Promise<Response
   if (!token) throw new Error('Sesión expirada. Inicia sesión con Google nuevamente.');
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${token}`);
-  const res = await fetch(url, { ...init, headers });
+  const res = await fetch(url, { ...init, headers, cache: 'no-store' });
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     throw new Error(`Error de Google Drive (${res.status}): ${body.slice(0, 200)}`);

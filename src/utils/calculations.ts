@@ -301,14 +301,14 @@ export function healSheetData(params: {
     const totalPrice = calculateProductTotal(quantity, unitPrice);
     const rawPhotoUrl = String(row?.[8] ?? '').trim();
     const photoUrl = normalizePhotoUrl(rawPhotoUrl);
-    if (rawPhotoUrl !== photoUrl) wasHealed = true;
+    if (rawPhotoUrl !== photoUrl && rawPhotoUrl !== '') wasHealed = true;
 
     const rawChecked = row?.[9];
     const checked = parseBooleanValue(rawChecked);
     if (rawChecked === undefined || String(rawChecked).trim() === '') wasHealed = true;
 
+    // Never mark wasHealed solely for missing timestamp — avoids needless full-sheet rewrites
     const updatedAt = String(row?.[10] ?? '').trim() || nowIso;
-    if (!row?.[10]) wasHealed = true;
 
     products.push({
       id,

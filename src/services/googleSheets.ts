@@ -44,7 +44,7 @@ async function sheetsFetch(url: string, init: RequestInit = {}): Promise<Respons
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const res = await fetch(url, { ...init, headers });
+  const res = await fetch(url, { ...init, headers, cache: 'no-store' });
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     throw new Error(`Error de Google Sheets (${res.status}): ${body.slice(0, 200)}`);

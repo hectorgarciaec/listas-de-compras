@@ -37,6 +37,7 @@ export default function App() {
   const {
     initialized,
     user,
+    sessionExpired,
     isDemoMode,
     lists,
     activeListId,
@@ -44,6 +45,7 @@ export default function App() {
     syncState,
     toastMessage,
     initialize,
+    loginWithGoogle,
     syncNow,
     toggleProductChecked,
     updateProduct,
@@ -75,16 +77,23 @@ export default function App() {
     void initialize();
   }, [initialize]);
 
-  // Fast polling every 5s when app is in foreground so Gemini/collaborator edits appear almost immediately
+  // Fast non-overlapping polling every 4s + instant sync when returning from Gemini/background
   useEffect(() => {
-    if (!user || isDemoMode) return;
-    const interval = setInterval(() => {
+    if (!user || isDemoMode || sessionExpired) return;
+    const syncIfVisible = () => {
       if (document.visibilityState === 'visible' && navigator.onLine) {
         void syncNow();
       }
-    }, 5_000);
-    return () => clearInterval(interval);
-  }, [user, isDemoMode, syncNow]);
+    };
+    const interval = setInterval(syncIfVisible, 4_000);
+    window.addEventListener('focus', syncIfVisible);
+    document.addEventListener('visibilitychange', syncIfVisible);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', syncIfVisible);
+      document.removeEventListener('visibilitychange', syncIfVisible);
+    };
+  }, [user, isDemoMode, sessionExpired, syncNow]);
 
   // Online/offline reconnect sync
   useEffect(() => {
@@ -158,10 +167,23 @@ export default function App() {
           onOpenShareList={() => setModal('shareList')}
           onOpenRenameList={() => setModal('renameList')}
           onOpenDeleteList={() => setModal('deleteList')}
+          onRequestDeleteProduct={(prod) => setDeletingProduct(prod)}
         />
 
+        {/* Expired token reconnect banner (keeps session & cached lists open!) */}
+        {sessionExpired && !isDemoMode && (
+          <button
+            type="button"
+            onClick={() => void loginWithGoogle()}
+            className="w-full bg-teal-50 hover:bg-teal-100 border-b border-teal-200 px-4 py-2 flex items-center justify-center gap-2 text-xs font-semibold text-teal-900 transition-colors"
+          >
+            <RefreshCw className="w-3.5 h-3.5 text-teal-700" />
+            <span>Tu sesión se mantiene abierta · Toca aquí para reconectar Google Sheets</span>
+          </button>
+        )}
+
         {/* Offline / Demo banner */}
-        {syncState === 'offline' && (
+        {syncState === 'offline' && !sessionExpired && (
           <div className="bg-amber-50 border-b border-amber-200 px-4 py-1.5 flex items-center justify-center gap-2 text-xs text-amber-800">
             <WifiOff className="w-3.5 h-3.5" />
             <span>Sin conexión. Los cambios se sincronizarán al volver internet.</span>

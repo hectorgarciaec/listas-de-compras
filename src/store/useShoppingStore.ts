@@ -45,6 +45,7 @@ const DEMO_MODE_KEY = 'shopping_app_demo_active';
 interface StoreState {
   initialized: boolean;
   user: UserProfile | null;
+  sessionExpired: boolean;
   isDemoMode: boolean;
   googleConfigured: boolean;
   lists: ShoppingListData[];
@@ -116,6 +117,7 @@ interface StoreState {
 }
 
 const syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let isSyncInFlight = false;
 
 function persistCache(lists: ShoppingListData[], activeListId: string | null) {
   void saveStorageItem(CACHE_KEY, JSON.stringify({ lists, activeListId }));
@@ -205,6 +207,7 @@ function mutateActiveList(
 export const useShoppingStore = create<StoreState>((set, get) => ({
   initialized: false,
   user: null,
+  sessionExpired: false,
   isDemoMode: false,
   googleConfigured: isGoogleConfigured(),
   lists: [],
@@ -239,6 +242,7 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
           initialized: true,
           googleConfigured,
           isDemoMode: false,
+          sessionExpired: false,
           user: callbackSession.user,
           errorMessage: null,
         });
@@ -307,7 +311,7 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
     }
 
     const session = await getStoredSession();
-    if (session.user && session.token && !session.isExpired) {
+    if (session.user) {
       const activeId = cachedActiveId && cachedLists.some((l) => l.id === cachedActiveId)
         ? cachedActiveId
         : cachedLists[0]?.id ?? null;
@@ -316,13 +320,17 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
         initialized: true,
         googleConfigured,
         isDemoMode: false,
+        sessionExpired: session.isExpired || !session.token,
         user: session.user,
         lists: cachedLists,
         activeListId: activeId,
         activeStoreName: activeList?.stores[0]?.name ?? null,
         pendingSyncListIds: pendingIds,
+        syncState: session.isExpired ? 'offline' : 'idle',
       });
-      void get().syncNow();
+      if (!session.isExpired && session.token) {
+        void get().syncNow();
+      }
       return;
     }
 
@@ -373,6 +381,7 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
   logout: async () => {
     syncTimers.forEach((t) => clearTimeout(t));
     syncTimers.clear();
+    isSyncInFlight = false;
     if (!get().isDemoMode) {
       await signOutGoogle();
     }
@@ -381,6 +390,7 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
     await removeStorageItem(PENDING_QUEUE_KEY);
     set({
       user: null,
+      sessionExpired: false,
       isDemoMode: false,
       lists: [],
       sharedPendingLists: [],
@@ -396,6 +406,7 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
   syncNow: async () => {
     const { isDemoMode, user } = get();
     if (!user) return;
+    if (isSyncInFlight) return;
     if (isDemoMode) {
       const now = new Date().toISOString();
       set({ syncState: 'synced', lastSyncedAt: now });
@@ -408,6 +419,7 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
       return;
     }
 
+    isSyncInFlight = true;
     set({ syncState: 'syncing' });
     try {
       // Flush any pending local writes first
@@ -513,14 +525,21 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
         activeListId: nextActiveId,
         activeStoreName: nextStore,
         syncState: 'synced',
+        sessionExpired: false,
         lastSyncedAt: now,
         errorMessage: null,
       });
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error sincronizando con Google Drive.';
+      const expired =
+        msg.includes('401') || msg.toLowerCase().includes('sesión expirada');
       set({
-        syncState: navigator.onLine ? 'error' : 'offline',
-        errorMessage: err instanceof Error ? err.message : 'Error sincronizando con Google Drive.',
+        syncState: navigator.onLine ? (expired ? 'offline' : 'error') : 'offline',
+        sessionExpired: expired ? true : get().sessionExpired,
+        errorMessage: msg,
       });
+    } finally {
+      isSyncInFlight = false;
     }
   },
 
