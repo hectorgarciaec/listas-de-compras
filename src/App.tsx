@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUp, RefreshCw, ShoppingBag, Store, WifiOff } from 'lucide-react';
-import type { ProductItem } from './types/shopping';
+import type { CategoryItem, ProductItem } from './types/shopping';
 import { useShoppingStore } from './store/useShoppingStore';
 import { LoginScreen } from './components/LoginScreen';
 import { Header } from './components/Header';
@@ -48,6 +48,8 @@ export default function App() {
     toggleProductChecked,
     updateProduct,
     deleteProduct,
+    renameCategory,
+    deleteCategory,
     reorderProductsInCategory,
     deleteList,
   } = useShoppingStore();
@@ -57,6 +59,7 @@ export default function App() {
   const [viewingPhotoProduct, setViewingPhotoProduct] = useState<ProductItem | null>(null);
   const [pickingPhotoProduct, setPickingPhotoProduct] = useState<ProductItem | null>(null);
   const [deletingProduct, setDeletingProduct] = useState<ProductItem | null>(null);
+  const [deletingCategory, setDeletingCategory] = useState<CategoryItem | null>(null);
   const [pullDistance, setPullDistance] = useState(0);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const touchStartY = useRef<number | null>(null);
@@ -247,6 +250,8 @@ export default function App() {
                 category={cat}
                 products={catProducts}
                 onAddProduct={(catName) => setAddProductCategory(catName)}
+                onRenameCategory={renameCategory}
+                onRequestDeleteCategory={(category) => setDeletingCategory(category)}
                 onToggleCheck={toggleProductChecked}
                 onUpdateProduct={updateProduct}
                 onRequestDeleteProduct={(prod) => setDeletingProduct(prod)}
@@ -336,6 +341,15 @@ export default function App() {
           confirmLabel="Eliminar"
           onConfirm={() => deleteProduct(deletingProduct.id)}
           onClose={() => setDeletingProduct(null)}
+        />
+      )}
+      {deletingCategory && (
+        <ConfirmModal
+          title="Eliminar categoría"
+          message={`¿Eliminar la categoría "${deletingCategory.name}" y todos sus productos en ${deletingCategory.storeName}?`}
+          confirmLabel="Eliminar"
+          onConfirm={() => deleteCategory(deletingCategory.id)}
+          onClose={() => setDeletingCategory(null)}
         />
       )}
     </div>

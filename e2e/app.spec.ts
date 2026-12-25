@@ -23,7 +23,7 @@ test.describe('App Móvil Listas de Compras (390x844)', () => {
     await expect(page.getByTestId('store-total-Titán')).toHaveText('$28.65');
 
     // 4. Table columns check (Move handle header has NO title)
-    const firstHeader = page.locator('table thead th').first();
+    const firstHeader = page.getByRole('columnheader').first();
     await expect(firstHeader).toHaveText('');
 
     // 5. Check (tachar) a product: row stays visible with line-through, total decreases immediately

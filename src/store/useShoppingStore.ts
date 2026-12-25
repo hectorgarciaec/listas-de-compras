@@ -82,6 +82,7 @@ interface StoreState {
 
   // Categories
   addOrReuseCategory: (categoryName: string, storeName?: string) => void;
+  renameCategory: (categoryId: string, newName: string) => void;
   deleteCategory: (categoryId: string) => void;
 
   // Products
@@ -743,10 +744,54 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
     get().showToast(`Categoría "${clean}" agregada.`);
   },
 
-  deleteCategory: (categoryId) => {
+  renameCategory: (categoryId, newName) => {
+    const clean = normalizeName(newName);
+    if (!clean) return;
     mutateActiveList(get, set, (list) => {
       const target = list.categories.find((c) => c.id === categoryId);
       if (!target) return list;
+      const oldName = target.name;
+      if (oldName.toLowerCase() === clean.toLowerCase()) {
+        return {
+          ...list,
+          categories: list.categories.map((c) =>
+            c.id === categoryId ? { ...c, name: clean } : c
+          ),
+        };
+      }
+      // Prevent duplicate category names inside the same store
+      const duplicate = list.categories.some(
+        (c) =>
+          c.id !== categoryId &&
+          c.storeName.toLowerCase() === target.storeName.toLowerCase() &&
+          c.name.toLowerCase() === clean.toLowerCase()
+      );
+      if (duplicate) {
+        get().showToast(`Ya existe la categoría "${clean}" en esta tienda.`);
+        return list;
+      }
+      return {
+        ...list,
+        categories: list.categories.map((c) =>
+          c.id === categoryId ? { ...c, name: clean } : c
+        ),
+        products: list.products.map((p) =>
+          p.storeName.toLowerCase() === target.storeName.toLowerCase() &&
+          p.categoryName.toLowerCase() === oldName.toLowerCase()
+            ? { ...p, categoryName: clean, updatedAt: new Date().toISOString() }
+            : p
+        ),
+      };
+    });
+    get().showToast(`Categoría renombrada a "${clean}".`);
+  },
+
+  deleteCategory: (categoryId) => {
+    let removedName = '';
+    mutateActiveList(get, set, (list) => {
+      const target = list.categories.find((c) => c.id === categoryId);
+      if (!target) return list;
+      removedName = target.name;
       return {
         ...list,
         categories: list.categories.filter((c) => c.id !== categoryId),
@@ -759,6 +804,7 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
         ),
       };
     });
+    if (removedName) get().showToast(`Categoría "${removedName}" eliminada.`);
   },
 
   addProduct: async ({ storeName, categoryName, name, quantity, unitPrice, photo }) => {

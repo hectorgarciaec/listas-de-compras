@@ -17,6 +17,9 @@ interface ProductRowProps {
   onPickPhotoDirect: (product: ProductItem) => void;
 }
 
+const SWIPE_THRESHOLD = 72;
+const SWIPE_MAX = 112;
+
 export const ProductRow: React.FC<ProductRowProps> = ({
   product,
   onToggleCheck,
@@ -28,7 +31,7 @@ export const ProductRow: React.FC<ProductRowProps> = ({
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id: product.id });
 
-  const style: React.CSSProperties = {
+  const sortableStyle: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
     zIndex: isDragging ? 40 : undefined,
@@ -36,7 +39,13 @@ export const ProductRow: React.FC<ProductRowProps> = ({
 
   const [editingField, setEditingField] = useState<'name' | 'quantity' | 'unitPrice' | null>(null);
   const [draft, setDraft] = useState('');
+  const [swipeX, setSwipeX] = useState(0);
+  const [swiping, setSwiping] = useState(false);
+
   const inputRef = useRef<HTMLInputElement>(null);
+  const swipeStartRef = useRef<{ x: number; y: number; active: boolean; locked: boolean } | null>(
+    null
+  );
 
   useEffect(() => {
     if (editingField && inputRef.current) {
@@ -46,6 +55,7 @@ export const ProductRow: React.FC<ProductRowProps> = ({
   }, [editingField]);
 
   const startEdit = (field: 'name' | 'quantity' | 'unitPrice') => {
+    if (Math.abs(swipeX) > 6) return;
     setEditingField(field);
     if (field === 'name') setDraft(product.name);
     if (field === 'quantity') setDraft(formatQuantity(product.quantity));
@@ -81,181 +91,266 @@ export const ProductRow: React.FC<ProductRowProps> = ({
     }
   };
 
-  const checkedRowClass = product.checked ? 'opacity-50 bg-slate-50/70' : 'bg-white';
+  // Bidirectional horizontal swipe (left OR right) to reveal red delete icon
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (editingField || isDragging) return;
+    const target = e.target as HTMLElement;
+    if (target.closest(`[data-testid="drag-handle-${product.id}"]`)) return;
+    const touch = e.touches[0];
+    swipeStartRef.current = { x: touch.clientX, y: touch.clientY, active: false, locked: false };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    const start = swipeStartRef.current;
+    if (!start || start.locked || editingField || isDragging) return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+
+    if (!start.active) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dy) >= Math.abs(dx) * 0.9) {
+        // User is scrolling vertically; ignore swipe
+        start.locked = true;
+        return;
+      }
+      start.active = true;
+      setSwiping(true);
+    }
+
+    const clamped = Math.max(-SWIPE_MAX, Math.min(SWIPE_MAX, dx));
+    setSwipeX(clamped);
+  };
+
+  const handleTouchEnd = () => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || !start.active) {
+      setSwiping(false);
+      return;
+    }
+    const shouldDelete = Math.abs(swipeX) >= SWIPE_THRESHOLD;
+    setSwiping(false);
+    setSwipeX(0);
+    if (shouldDelete) {
+      onRequestDelete(product);
+    }
+  };
+
+  const checkedRowClass = product.checked ? 'opacity-50 bg-slate-50/90' : 'bg-white';
   const strikeClass = product.checked ? 'line-through text-slate-400' : '';
+  const revealRatio = Math.min(1, Math.abs(swipeX) / SWIPE_THRESHOLD);
 
   return (
-    <tr
+    <div
       ref={setNodeRef}
-      style={style}
+      style={sortableStyle}
       data-testid={`product-row-${product.id}`}
-      className={`border-t border-slate-100 transition-colors ${checkedRowClass} ${
-        isDragging ? 'shadow-lg bg-teal-50/80 relative' : ''
+      className={`relative overflow-hidden border-t border-slate-100 ${
+        isDragging ? 'shadow-lg z-40 rounded-lg' : ''
       }`}
     >
-      {/* 1. Drag handle (NO header title) */}
-      <td className="pl-1 pr-0.5 py-2.5 w-7 align-middle text-center">
-        <button
-          type="button"
-          ref={setActivatorNodeRef}
-          {...attributes}
-          {...listeners}
-          aria-label="Reordenar producto"
-          data-testid={`drag-handle-${product.id}`}
-          style={{ touchAction: 'none' }}
-          className="inline-flex items-center justify-center w-6 h-8 text-slate-400 hover:text-slate-700 cursor-grab active:cursor-grabbing rounded"
+      {/* Red delete background revealed when swiping either right or left */}
+      <div
+        aria-hidden="true"
+        className={`absolute inset-0 flex items-center justify-between px-4 bg-red-500 text-white transition-opacity ${
+          swipeX !== 0 ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <div
+          className="flex items-center gap-1.5 font-semibold text-xs"
+          style={{ opacity: swipeX > 0 ? Math.max(0.35, revealRatio) : 0 }}
         >
-          <Menu className="w-4 h-4" strokeWidth={2} />
-        </button>
-      </td>
+          <Trash2 className="w-5 h-5" />
+          <span>Eliminar</span>
+        </div>
+        <div
+          className="flex items-center gap-1.5 font-semibold text-xs"
+          style={{ opacity: swipeX < 0 ? Math.max(0.35, revealRatio) : 0 }}
+        >
+          <span>Eliminar</span>
+          <Trash2 className="w-5 h-5" />
+        </div>
+      </div>
 
-      {/* 2. Nombre (inline edit + trash action when editing) */}
-      <td className="px-1.5 py-2 align-middle min-w-[110px]">
-        {editingField === 'name' ? (
-          <div className="flex items-center gap-1">
+      {/* Foreground swipeable 7-column grid row */}
+      <div
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
+        style={{
+          transform: `translateX(${swipeX}px)`,
+          transition: swiping ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+        className={`relative grid grid-cols-[28px_minmax(0,1fr)_44px_60px_60px_38px_32px] items-center ${checkedRowClass} ${
+          isDragging ? 'bg-teal-50/90' : ''
+        }`}
+      >
+        {/* 1. Drag handle (NO header title) */}
+        <div className="pl-1 pr-0.5 py-2.5 flex items-center justify-center">
+          <button
+            type="button"
+            ref={setActivatorNodeRef}
+            {...attributes}
+            {...listeners}
+            aria-label="Reordenar producto"
+            data-testid={`drag-handle-${product.id}`}
+            style={{ touchAction: 'none' }}
+            className="inline-flex items-center justify-center w-6 h-8 text-slate-400 hover:text-slate-700 cursor-grab active:cursor-grabbing rounded"
+          >
+            <Menu className="w-4 h-4" strokeWidth={2} />
+          </button>
+        </div>
+
+        {/* 2. Nombre (inline edit + trash button) */}
+        <div className="px-1.5 py-2 min-w-0">
+          {editingField === 'name' ? (
+            <div className="flex items-center gap-1">
+              <input
+                ref={inputRef}
+                type="text"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={commitEdit}
+                onKeyDown={handleKeyDown}
+                data-testid={`input-name-${product.id}`}
+                className="w-full min-w-0 text-[13px] bg-white border border-teal-600 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+              />
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onRequestDelete(product);
+                  setEditingField(null);
+                }}
+                aria-label="Eliminar producto"
+                className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => startEdit('name')}
+              data-testid={`cell-name-${product.id}`}
+              className={`w-full text-left text-[13px] font-medium text-slate-900 leading-snug break-words ${strikeClass}`}
+            >
+              {product.name}
+            </button>
+          )}
+        </div>
+
+        {/* 3. Cant. (pure number, inline edit) */}
+        <div className="px-1 py-2 text-center">
+          {editingField === 'quantity' ? (
             <input
               ref={inputRef}
               type="text"
+              inputMode="decimal"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onBlur={commitEdit}
               onKeyDown={handleKeyDown}
-              data-testid={`input-name-${product.id}`}
-              className="w-full min-w-0 text-[13px] bg-white border border-teal-600 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+              data-testid={`input-qty-${product.id}`}
+              className="w-10 text-center text-[13px] tabular-nums bg-white border border-teal-600 rounded-lg px-1 py-1 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
             />
+          ) : (
             <button
               type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                onRequestDelete(product);
-                setEditingField(null);
-              }}
-              aria-label="Eliminar producto"
-              className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 shrink-0"
+              onClick={() => startEdit('quantity')}
+              data-testid={`cell-qty-${product.id}`}
+              className={`w-full text-center text-[13px] font-medium tabular-nums text-slate-700 py-1 rounded hover:bg-slate-100 ${strikeClass}`}
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              {formatQuantity(product.quantity)}
             </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => startEdit('name')}
-            data-testid={`cell-name-${product.id}`}
-            className={`w-full text-left text-[13px] font-medium text-slate-900 leading-snug break-words ${strikeClass}`}
-          >
-            {product.name}
-          </button>
-        )}
-      </td>
+          )}
+        </div>
 
-      {/* 3. Cant. (pure number, inline edit) */}
-      <td className="px-1 py-2 align-middle text-center w-12">
-        {editingField === 'quantity' ? (
-          <input
-            ref={inputRef}
-            type="text"
-            inputMode="decimal"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={commitEdit}
-            onKeyDown={handleKeyDown}
-            data-testid={`input-qty-${product.id}`}
-            className="w-11 text-center text-[13px] tabular-nums bg-white border border-teal-600 rounded-lg px-1 py-1 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={() => startEdit('quantity')}
-            data-testid={`cell-qty-${product.id}`}
-            className={`w-full text-center text-[13px] font-medium tabular-nums text-slate-700 py-1 rounded hover:bg-slate-100 ${strikeClass}`}
-          >
-            {formatQuantity(product.quantity)}
-          </button>
-        )}
-      </td>
-
-      {/* 4. P. Unit. (inline edit) */}
-      <td className="px-1 py-2 align-middle text-right w-16">
-        {editingField === 'unitPrice' ? (
-          <input
-            ref={inputRef}
-            type="text"
-            inputMode="decimal"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={commitEdit}
-            onKeyDown={handleKeyDown}
-            data-testid={`input-unit-${product.id}`}
-            className="w-15 max-w-[60px] text-right text-[12px] tabular-nums bg-white border border-teal-600 rounded-lg px-1 py-1 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={() => startEdit('unitPrice')}
-            data-testid={`cell-unit-${product.id}`}
-            className={`w-full text-right text-[12px] tabular-nums text-slate-600 py-1 rounded hover:bg-slate-100 ${strikeClass}`}
-          >
-            {formatUSD(product.unitPrice)}
-          </button>
-        )}
-      </td>
-
-      {/* 5. P. Total (auto calculated) */}
-      <td
-        data-testid={`cell-total-${product.id}`}
-        className={`px-1 py-2 align-middle text-right w-16 text-[12px] font-semibold tabular-nums text-slate-900 ${strikeClass}`}
-      >
-        {formatUSD(product.totalPrice)}
-      </td>
-
-      {/* 6. Foto */}
-      <td className="px-1 py-2 align-middle text-center w-10">
-        {product.photoUrl ? (
-          <button
-            type="button"
-            onClick={() => onOpenPhoto(product)}
-            data-testid={`cell-photo-${product.id}`}
-            aria-label="Ver foto del producto"
-            className="inline-flex w-8 h-8 rounded-lg overflow-hidden border border-slate-200 hover:border-teal-600 transition-colors"
-          >
-            <img
-              src={product.photoUrl}
-              alt={product.name}
-              className="w-full h-full object-cover"
-              loading="lazy"
+        {/* 4. P. Unit. (inline edit) */}
+        <div className="px-1 py-2 text-right">
+          {editingField === 'unitPrice' ? (
+            <input
+              ref={inputRef}
+              type="text"
+              inputMode="decimal"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={commitEdit}
+              onKeyDown={handleKeyDown}
+              data-testid={`input-unit-${product.id}`}
+              className="w-14 text-right text-[12px] tabular-nums bg-white border border-teal-600 rounded-lg px-1 py-1 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
             />
-          </button>
-        ) : (
+          ) : (
+            <button
+              type="button"
+              onClick={() => startEdit('unitPrice')}
+              data-testid={`cell-unit-${product.id}`}
+              className={`w-full text-right text-[12px] tabular-nums text-slate-600 py-1 rounded hover:bg-slate-100 ${strikeClass}`}
+            >
+              {formatUSD(product.unitPrice)}
+            </button>
+          )}
+        </div>
+
+        {/* 5. P. Total (auto calculated) */}
+        <div
+          data-testid={`cell-total-${product.id}`}
+          className={`px-1 py-2 text-right text-[12px] font-semibold tabular-nums text-slate-900 ${strikeClass}`}
+        >
+          {formatUSD(product.totalPrice)}
+        </div>
+
+        {/* 6. Foto */}
+        <div className="px-0.5 py-2 flex items-center justify-center">
+          {product.photoUrl ? (
+            <button
+              type="button"
+              onClick={() => onOpenPhoto(product)}
+              data-testid={`cell-photo-${product.id}`}
+              aria-label="Ver foto del producto"
+              className="inline-flex w-8 h-8 rounded-lg overflow-hidden border border-slate-200 hover:border-teal-600 transition-colors"
+            >
+              <img
+                src={product.photoUrl}
+                alt={product.name}
+                className="w-full h-full object-cover"
+                loading="lazy"
+              />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onPickPhotoDirect(product)}
+              data-testid={`cell-add-photo-${product.id}`}
+              aria-label="Añadir foto"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-dashed border-slate-300 text-slate-400 hover:text-teal-700 hover:border-teal-500 transition-colors"
+            >
+              <Camera className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* 7. Check */}
+        <div className="pr-1.5 py-2 flex items-center justify-center">
           <button
             type="button"
-            onClick={() => onPickPhotoDirect(product)}
-            data-testid={`cell-add-photo-${product.id}`}
-            aria-label="Añadir foto"
-            className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-dashed border-slate-300 text-slate-400 hover:text-teal-700 hover:border-teal-500 transition-colors"
+            role="checkbox"
+            aria-checked={product.checked}
+            aria-label={product.checked ? 'Desmarcar producto' : 'Marcar producto como tachado'}
+            data-testid={`check-btn-${product.id}`}
+            onClick={() => onToggleCheck(product.id)}
+            className={`inline-flex items-center justify-center w-6 h-6 rounded-md border transition-colors ${
+              product.checked
+                ? 'bg-teal-700 border-teal-700 text-white'
+                : 'bg-white border-slate-300 hover:border-teal-600'
+            }`}
           >
-            <Camera className="w-3.5 h-3.5" />
+            {product.checked && <Check className="w-4 h-4" strokeWidth={3} />}
           </button>
-        )}
-      </td>
-
-      {/* 7. Check */}
-      <td className="pl-1 pr-2 py-2 align-middle text-center w-9">
-        <button
-          type="button"
-          role="checkbox"
-          aria-checked={product.checked}
-          aria-label={product.checked ? 'Desmarcar producto' : 'Marcar producto como tachado'}
-          data-testid={`check-btn-${product.id}`}
-          onClick={() => onToggleCheck(product.id)}
-          className={`inline-flex items-center justify-center w-6 h-6 rounded-md border transition-colors ${
-            product.checked
-              ? 'bg-teal-700 border-teal-700 text-white'
-              : 'bg-white border-slate-300 hover:border-teal-600'
-          }`}
-        >
-          {product.checked && <Check className="w-4 h-4" strokeWidth={3} />}
-        </button>
-      </td>
-    </tr>
+        </div>
+      </div>
+    </div>
   );
 };
