@@ -77,7 +77,7 @@ export default function App() {
     void initialize();
   }, [initialize]);
 
-  // Fast non-overlapping polling every 4s + instant sync when returning from Gemini/background
+  // Ultra-fast non-overlapping polling every 2.5s + instant sync when returning from Gemini/background
   useEffect(() => {
     if (!user || isDemoMode || sessionExpired) return;
     const syncIfVisible = () => {
@@ -85,7 +85,7 @@ export default function App() {
         void syncNow();
       }
     };
-    const interval = setInterval(syncIfVisible, 4_000);
+    const interval = setInterval(syncIfVisible, 2_500);
     window.addEventListener('focus', syncIfVisible);
     document.addEventListener('visibilitychange', syncIfVisible);
     return () => {

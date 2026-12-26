@@ -9,7 +9,7 @@ import {
   type DragEndEvent,
 } from '@dnd-kit/core';
 import { SortableContext, arrayMove, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Check, Minus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { CategoryItem, ProductItem } from '../types/shopping';
 import { ProductRow } from './ProductRow';
 
@@ -50,7 +50,26 @@ export const CategorySection: React.FC<CategorySectionProps> = ({
 
   const [isEditingName, setIsEditingName] = useState(false);
   const [draftName, setDraftName] = useState(category.name);
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(`cat_collapsed_${category.id}`) === '1';
+    } catch {
+      return false;
+    }
+  });
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(`cat_collapsed_${category.id}`, next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (isEditingName && inputRef.current) {
@@ -89,8 +108,23 @@ export const CategorySection: React.FC<CategorySectionProps> = ({
       data-testid={`category-section-${category.name}`}
       className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"
     >
-      {/* Category header with Edit, Delete and "+" buttons */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2.5 bg-slate-50/70 border-b border-slate-100">
+      {/* Category header with collapse (-/+), Title, Edit, Delete and Add Product (+) buttons */}
+      <div
+        className={`flex items-center justify-between gap-2 px-3 py-2.5 bg-slate-50/70 ${
+          collapsed ? '' : 'border-b border-slate-100'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          data-testid={`toggle-category-btn-${category.name}`}
+          aria-label={collapsed ? `Expandir categoría ${category.name}` : `Contraer categoría ${category.name}`}
+          title={collapsed ? 'Expandir' : 'Contraer'}
+          className="inline-flex items-center justify-center w-6 h-6 rounded-md border border-slate-300 bg-white text-slate-600 hover:border-teal-600 hover:text-teal-700 transition-colors shrink-0"
+        >
+          {collapsed ? <Plus className="w-3.5 h-3.5" strokeWidth={2.5} /> : <Minus className="w-3.5 h-3.5" strokeWidth={2.5} />}
+        </button>
+
         {isEditingName ? (
           <div className="flex-1 flex items-center gap-1.5 min-w-0">
             <input
@@ -179,8 +213,8 @@ export const CategorySection: React.FC<CategorySectionProps> = ({
         </div>
       </div>
 
-      {/* Products grid (matches exact 7-column order & enables smooth bidirectional swipe) */}
-      {sorted.length === 0 ? (
+      {/* Products grid (hidden when collapsed so only the category title shows) */}
+      {collapsed ? null : sorted.length === 0 ? (
         <div className="px-4 py-4 text-center">
           <button
             type="button"

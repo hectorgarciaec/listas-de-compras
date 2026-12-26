@@ -531,11 +531,10 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Error sincronizando con Google Drive.';
-      const expired =
-        msg.includes('401') || msg.toLowerCase().includes('sesión expirada');
+      const isAuth401 = msg.includes('(401)');
       set({
-        syncState: navigator.onLine ? (expired ? 'offline' : 'error') : 'offline',
-        sessionExpired: expired ? true : get().sessionExpired,
+        syncState: navigator.onLine ? (isAuth401 ? 'offline' : 'error') : 'offline',
+        sessionExpired: isAuth401 ? true : get().sessionExpired,
         errorMessage: msg,
       });
     } finally {
