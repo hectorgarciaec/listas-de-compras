@@ -16,6 +16,7 @@ import {
 import { loadStorageItem, removeStorageItem, saveStorageItem } from '../utils/storage';
 import { createDemoInvitations, createDemoLists, DEMO_USER } from '../services/demoData';
 import {
+  attemptSilentTokenRefresh,
   consumeOAuthRedirectCallback,
   getStoredSession,
   isGoogleConfigured,
@@ -236,7 +237,7 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
     // 1. Check if Google just redirected back with `#access_token=...`
     try {
       const callbackSession = await consumeOAuthRedirectCallback();
-      if (callbackSession) {
+      if (callbackSession && 'token' in callbackSession) {
         await removeStorageItem(DEMO_MODE_KEY);
         set({
           initialized: true,
@@ -316,19 +317,23 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
         ? cachedActiveId
         : cachedLists[0]?.id ?? null;
       const activeList = cachedLists.find((l) => l.id === activeId);
+      const needsRefresh = session.isExpired || !session.token;
       set({
         initialized: true,
         googleConfigured,
         isDemoMode: false,
-        sessionExpired: session.isExpired || !session.token,
+        sessionExpired: needsRefresh,
         user: session.user,
         lists: cachedLists,
         activeListId: activeId,
         activeStoreName: activeList?.stores[0]?.name ?? null,
         pendingSyncListIds: pendingIds,
-        syncState: session.isExpired ? 'offline' : 'idle',
+        syncState: needsRefresh ? 'offline' : 'idle',
       });
-      if (!session.isExpired && session.token) {
+      if (needsRefresh) {
+        // Automatically renew token silently without forcing a manual tap
+        attemptSilentTokenRefresh(session.user.email);
+      } else {
         void get().syncNow();
       }
       return;
@@ -344,7 +349,8 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
 
   loginWithGoogle: async () => {
     try {
-      const result = await signInWithGoogle(false);
+      const hint = get().user?.email;
+      const result = await signInWithGoogle(false, hint);
       // Full-page redirect flow navigates away; result is null unless mocked
       if (result) {
         await removeStorageItem(DEMO_MODE_KEY);
@@ -532,6 +538,10 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Error sincronizando con Google Drive.';
       const isAuth401 = msg.includes('(401)');
+      if (isAuth401) {
+        // Attempt silent renewal automatically before surfacing any banner
+        attemptSilentTokenRefresh(get().user?.email);
+      }
       set({
         syncState: navigator.onLine ? (isAuth401 ? 'offline' : 'error') : 'offline',
         sessionExpired: isAuth401 ? true : get().sessionExpired,

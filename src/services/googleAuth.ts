@@ -4,6 +4,8 @@ import { loadStorageItem, removeStorageItem, saveStorageItem } from '../utils/st
 const TOKEN_STORAGE_KEY = 'shopping_app_oauth_token';
 const USER_STORAGE_KEY = 'shopping_app_user_profile';
 const EXPIRES_STORAGE_KEY = 'shopping_app_token_expires';
+const SILENT_BLOCK_KEY = 'shopping_app_silent_blocked_until';
+const SILENT_ATTEMPT_KEY = 'shopping_app_silent_attempt_at';
 
 export const GOOGLE_SCOPES = [
   'openid',
@@ -22,7 +24,6 @@ export function isGoogleConfigured(): boolean {
 }
 
 export function getOAuthRedirectUri(): string {
-  // Always use the exact current origin + pathname without query/hash (works on GitHub Pages & localhost)
   const { origin, pathname } = window.location;
   return `${origin}${pathname}`;
 }
@@ -31,12 +32,56 @@ let cachedToken: string | null = null;
 let cachedExpiresAt = 0;
 
 /**
- * Checks if Google just redirected back to our app with `#access_token=...` in the URL hash.
- * Works reliably on Android Chrome, iOS Safari, and installed PWAs (unlike GIS popup `/gsi/transform`).
+ * Checks whether Google allows an automatic silent token refresh right now
+ * (prevents redirect loops if Google truly requires manual interaction).
+ */
+export function canAttemptSilentRefresh(): boolean {
+  try {
+    const blockedUntil = Number(sessionStorage.getItem(SILENT_BLOCK_KEY) || '0');
+    if (Date.now() < blockedUntil) return false;
+    const lastAttempt = Number(sessionStorage.getItem(SILENT_ATTEMPT_KEY) || '0');
+    if (Date.now() - lastAttempt < 120_000) return false; // Cooldown 2 min
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function attemptSilentTokenRefresh(loginHint?: string): boolean {
+  const clientId = getGoogleClientId();
+  if (!clientId || !navigator.onLine || !canAttemptSilentRefresh()) {
+    return false;
+  }
+
+  try {
+    sessionStorage.setItem(SILENT_ATTEMPT_KEY, String(Date.now()));
+  } catch {
+    return false;
+  }
+
+  const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  authUrl.searchParams.set('client_id', clientId);
+  authUrl.searchParams.set('redirect_uri', getOAuthRedirectUri());
+  authUrl.searchParams.set('response_type', 'token');
+  authUrl.searchParams.set('scope', GOOGLE_SCOPES);
+  authUrl.searchParams.set('include_granted_scopes', 'true');
+  authUrl.searchParams.set('prompt', 'none');
+  if (loginHint) {
+    authUrl.searchParams.set('login_hint', loginHint);
+  }
+
+  window.location.assign(authUrl.toString());
+  return true;
+}
+
+/**
+ * Checks if Google just redirected back to our app with `#access_token=...` or `#error=...`.
  */
 export async function consumeOAuthRedirectCallback(): Promise<{
   token: string;
   user: UserProfile;
+} | {
+  silentFailed: true;
 } | null> {
   const rawHash = window.location.hash;
   if (!rawHash || rawHash.length < 2) return null;
@@ -51,11 +96,33 @@ export async function consumeOAuthRedirectCallback(): Promise<{
   window.history.replaceState(null, '', window.location.pathname + window.location.search);
 
   if (error) {
+    if (
+      error === 'interaction_required' ||
+      error === 'login_required' ||
+      error === 'consent_required' ||
+      error === 'access_denied'
+    ) {
+      // Mark blocked for 30 minutes to avoid any loop; keep cached lists visible
+      try {
+        sessionStorage.setItem(SILENT_BLOCK_KEY, String(Date.now() + 30 * 60_000));
+      } catch {
+        // Ignore
+      }
+      return { silentFailed: true };
+    }
     const desc = params.get('error_description') || error;
     throw new Error(`Google rechazó el inicio de sesión: ${desc}`);
   }
 
   if (!accessToken) return null;
+
+  // Clear any previous silent-refresh block
+  try {
+    sessionStorage.removeItem(SILENT_BLOCK_KEY);
+    sessionStorage.removeItem(SILENT_ATTEMPT_KEY);
+  } catch {
+    // Ignore
+  }
 
   const expiresIn = Number(params.get('expires_in') || '3600');
   const expiresAt = Date.now() + expiresIn * 1000;
@@ -129,16 +196,20 @@ export async function fetchUserProfile(accessToken: string): Promise<UserProfile
   };
 }
 
-/**
- * Starts standard OAuth 2.0 full-page redirect flow (NO popup, NO `/gsi/transform` blank screen).
- */
-export async function signInWithGoogle(silent = false): Promise<{
+export async function signInWithGoogle(silent = false, loginHint?: string): Promise<{
   token: string;
   user: UserProfile;
 } | null> {
   const clientId = getGoogleClientId();
   if (!clientId) {
     throw new Error('VITE_GOOGLE_CLIENT_ID no está configurado.');
+  }
+
+  try {
+    sessionStorage.removeItem(SILENT_BLOCK_KEY);
+    sessionStorage.removeItem(SILENT_ATTEMPT_KEY);
+  } catch {
+    // Ignore
   }
 
   const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
@@ -148,6 +219,9 @@ export async function signInWithGoogle(silent = false): Promise<{
   authUrl.searchParams.set('scope', GOOGLE_SCOPES);
   authUrl.searchParams.set('include_granted_scopes', 'true');
   authUrl.searchParams.set('prompt', silent ? 'none' : 'select_account');
+  if (loginHint) {
+    authUrl.searchParams.set('login_hint', loginHint);
+  }
 
   window.location.assign(authUrl.toString());
   return null;
@@ -157,6 +231,13 @@ export async function signOutGoogle(): Promise<void> {
   const token = cachedToken || (await loadStorageItem(TOKEN_STORAGE_KEY));
   cachedToken = null;
   cachedExpiresAt = 0;
+
+  try {
+    sessionStorage.removeItem(SILENT_BLOCK_KEY);
+    sessionStorage.removeItem(SILENT_ATTEMPT_KEY);
+  } catch {
+    // Ignore
+  }
 
   if (token) {
     try {
