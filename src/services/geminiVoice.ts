@@ -117,26 +117,46 @@ REGLAS:
     { role: 'user', parts: [{ text: userMessage }] },
   ];
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-    apiKey
-  )}`;
+  const candidateModels = [
+    'gemini-3.5-flash-lite',
+    'gemini-flash-latest',
+    'gemini-2.5-flash',
+  ];
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      system_instruction: { parts: [{ text: systemInstruction }] },
-      contents,
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json',
-      },
-    }),
+  const payload = JSON.stringify({
+    system_instruction: { parts: [{ text: systemInstruction }] },
+    contents,
+    generationConfig: {
+      temperature: 0.2,
+      responseMimeType: 'application/json',
+    },
   });
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Gemini (${res.status}): ${errText.slice(0, 160)}`);
+  let res: Response | null = null;
+  let lastErrorText = '';
+
+  for (const model of candidateModels) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+      apiKey
+    )}`;
+    const attempt = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+    });
+    if (attempt.ok) {
+      res = attempt;
+      break;
+    }
+    lastErrorText = await attempt.text().catch(() => '');
+    // Only try fallback model on 404 (model retired / unavailable)
+    if (attempt.status !== 404) {
+      throw new Error(`Gemini (${attempt.status}): ${lastErrorText.slice(0, 160)}`);
+    }
+  }
+
+  if (!res) {
+    throw new Error(`Gemini (404): ${lastErrorText.slice(0, 160)}`);
   }
 
   const data = (await res.json()) as {
