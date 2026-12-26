@@ -1,8 +1,5 @@
 import type { ShoppingListData } from '../types/shopping';
 import { calculateStoreTotal, formatUSD } from '../utils/calculations';
-import { loadStorageItem, saveStorageItem } from '../utils/storage';
-
-const GEMINI_KEY_STORAGE = 'shopping_app_gemini_api_key';
 
 export interface GeminiActionItem {
   action:
@@ -36,15 +33,8 @@ export interface GeminiCommandResult {
   reply: string;
 }
 
-export async function getGeminiApiKey(): Promise<string> {
-  const envKey = (import.meta.env.VITE_GEMINI_API_KEY || '').trim();
-  if (envKey) return envKey;
-  const saved = await loadStorageItem(GEMINI_KEY_STORAGE);
-  return (saved || '').trim();
-}
-
-export async function setGeminiApiKey(key: string): Promise<void> {
-  await saveStorageItem(GEMINI_KEY_STORAGE, key.trim());
+export function getGeminiApiKey(): string {
+  return (import.meta.env.VITE_GEMINI_API_KEY || '').trim();
 }
 
 /**

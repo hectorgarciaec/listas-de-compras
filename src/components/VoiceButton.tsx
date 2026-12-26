@@ -1,11 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Mic, MicOff, Sparkles } from 'lucide-react';
+import { Mic, MicOff } from 'lucide-react';
 import { findBestProductMatch } from '../utils/voiceCommands';
 import {
   chatWithGemini,
   getGeminiApiKey,
-  setGeminiApiKey,
   type GeminiMessage,
 } from '../services/geminiVoice';
 import { useShoppingStore } from '../store/useShoppingStore';
@@ -76,12 +74,9 @@ export const VoiceButton: React.FC<VoiceButtonProps> = ({ onRequestDeleteProduct
 
   const [listening, setListening] = useState(false);
   const [thinking, setThinking] = useState(false);
-  const [showKeyModal, setShowKeyModal] = useState(false);
-  const [apiKeyDraft, setApiKeyDraft] = useState('');
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const historyRef = useRef<GeminiMessage[]>([]);
-  const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
@@ -118,10 +113,9 @@ export const VoiceButton: React.FC<VoiceButtonProps> = ({ onRequestDeleteProduct
       return;
     }
 
-    const apiKey = await getGeminiApiKey();
+    const apiKey = getGeminiApiKey();
     if (!apiKey) {
-      setApiKeyDraft('');
-      setShowKeyModal(true);
+      showToast('Falta configurar VITE_GEMINI_API_KEY en GitHub Secrets.');
       return;
     }
 
@@ -222,7 +216,7 @@ export const VoiceButton: React.FC<VoiceButtonProps> = ({ onRequestDeleteProduct
     }
   };
 
-  const handleTapMic = async () => {
+  const handleTapMic = () => {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
       showToast('Tu navegador no soporta voz. Usa Chrome o Safari.');
@@ -234,10 +228,8 @@ export const VoiceButton: React.FC<VoiceButtonProps> = ({ onRequestDeleteProduct
       return;
     }
 
-    const apiKey = await getGeminiApiKey();
-    if (!apiKey) {
-      setApiKeyDraft('');
-      setShowKeyModal(true);
+    if (!getGeminiApiKey()) {
+      showToast('Falta configurar VITE_GEMINI_API_KEY en GitHub Secrets.');
       return;
     }
 
@@ -275,97 +267,21 @@ export const VoiceButton: React.FC<VoiceButtonProps> = ({ onRequestDeleteProduct
   };
 
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => void handleTapMic()}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          void getGeminiApiKey().then((k) => {
-            setApiKeyDraft(k);
-            setShowKeyModal(true);
-          });
-        }}
-        onTouchStart={() => {
-          longPressRef.current = setTimeout(() => {
-            void getGeminiApiKey().then((k) => {
-              setApiKeyDraft(k);
-              setShowKeyModal(true);
-            });
-          }, 700);
-        }}
-        onTouchEnd={() => {
-          if (longPressRef.current) {
-            clearTimeout(longPressRef.current);
-            longPressRef.current = null;
-          }
-        }}
-        aria-label={listening ? 'Detener micrófono' : 'Hablar con Gemini'}
-        title={listening ? 'Escuchando...' : 'Toca para hablar con Gemini'}
-        data-testid="voice-command-btn"
-        className={`p-2 rounded-xl transition-all ${
-          listening
-            ? 'bg-red-500 text-white animate-pulse shadow-sm'
-            : thinking
-            ? 'bg-teal-100 text-teal-800 animate-pulse'
-            : 'text-teal-700 hover:bg-teal-50 active:bg-teal-100'
-        }`}
-      >
-        {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-      </button>
-
-      {/* Rendered via portal directly in document.body so sticky header never clips it */}
-      {showKeyModal &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-[100] bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4"
-            onClick={() => setShowKeyModal(false)}
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm bg-white rounded-3xl p-5 shadow-2xl border border-slate-200 space-y-3"
-            >
-              <div className="flex items-center gap-2 text-slate-900">
-                <Sparkles className="w-5 h-5 text-teal-700" />
-                <h3 className="text-base font-bold">API Key de Gemini</h3>
-              </div>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                Pega tu llave gratuita de Google AI Studio para activar la voz directa con Gemini.
-              </p>
-              <input
-                type="password"
-                value={apiKeyDraft}
-                onChange={(e) => setApiKeyDraft(e.target.value)}
-                placeholder="AIzaSy..."
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none"
-              />
-              <div className="flex gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setShowKeyModal(false)}
-                  className="flex-1 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void setGeminiApiKey(apiKeyDraft).then(() => {
-                      setShowKeyModal(false);
-                      showToast(
-                        apiKeyDraft.trim() ? 'Gemini activado en el micrófono.' : 'Llave borrada.'
-                      );
-                    });
-                  }}
-                  className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-semibold"
-                >
-                  Guardar
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
-    </>
+    <button
+      type="button"
+      onClick={handleTapMic}
+      aria-label={listening ? 'Detener micrófono' : 'Hablar con Gemini'}
+      title={listening ? 'Escuchando...' : 'Toca para hablar con Gemini'}
+      data-testid="voice-command-btn"
+      className={`p-2 rounded-xl transition-all ${
+        listening
+          ? 'bg-red-500 text-white animate-pulse shadow-sm'
+          : thinking
+          ? 'bg-teal-100 text-teal-800 animate-pulse'
+          : 'text-teal-700 hover:bg-teal-50 active:bg-teal-100'
+      }`}
+    >
+      {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+    </button>
   );
 };
