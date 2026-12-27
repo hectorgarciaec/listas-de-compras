@@ -182,10 +182,22 @@ function scheduleBackgroundSync(
       persistCache(get().lists, get().activeListId);
       void saveStorageItem(PENDING_QUEUE_KEY, JSON.stringify(updatedPending));
     } catch (err) {
-      set({
-        syncState: navigator.onLine ? 'error' : 'offline',
-        errorMessage: err instanceof Error ? err.message : 'Error al sincronizar con Google Sheets.',
-      });
+      const msg = err instanceof Error ? err.message : 'Error al sincronizar con Google Sheets.';
+      const isAuthExpired = msg.includes('(401)') || msg.toLowerCase().includes('sesión expirada');
+      if (isAuthExpired) {
+        set({
+          syncState: 'offline',
+          sessionExpired: true,
+          errorMessage: msg,
+        });
+        attemptSilentTokenRefresh(get().user?.email);
+      } else {
+        set({
+          syncState: navigator.onLine ? 'error' : 'offline',
+          errorMessage: msg,
+        });
+        get().showToast('No se pudo guardar en Google Sheets; se reintentará al reconectar.');
+      }
     }
   }, 550);
 
@@ -233,36 +245,6 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
 
   initialize: async () => {
     const googleConfigured = isGoogleConfigured();
-
-    // 1. Check if Google just redirected back with `#access_token=...`
-    try {
-      const callbackSession = await consumeOAuthRedirectCallback();
-      if (callbackSession && 'token' in callbackSession) {
-        await removeStorageItem(DEMO_MODE_KEY);
-        set({
-          initialized: true,
-          googleConfigured,
-          isDemoMode: false,
-          sessionExpired: false,
-          user: callbackSession.user,
-          errorMessage: null,
-        });
-        await get().syncNow();
-        return;
-      }
-    } catch (err) {
-      set({
-        initialized: true,
-        googleConfigured,
-        user: null,
-        isDemoMode: false,
-        errorMessage:
-          err instanceof Error ? err.message : 'No se pudo completar el inicio de sesión.',
-      });
-      return;
-    }
-
-    const demoFlag = await loadStorageItem(DEMO_MODE_KEY);
     const cacheRaw = await loadStorageItem(CACHE_KEY);
     const pendingRaw = await loadStorageItem(PENDING_QUEUE_KEY);
 
@@ -286,6 +268,46 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
         pendingIds = [];
       }
     }
+
+    // 1. Check if Google just redirected back with `#access_token=...`
+    // Load cachedLists & pendingIds FIRST so any offline/expired edits are flushed to Sheets!
+    try {
+      const callbackSession = await consumeOAuthRedirectCallback();
+      if (callbackSession && 'token' in callbackSession) {
+        await removeStorageItem(DEMO_MODE_KEY);
+        const activeId =
+          cachedActiveId && cachedLists.some((l) => l.id === cachedActiveId)
+            ? cachedActiveId
+            : cachedLists[0]?.id ?? null;
+        const activeList = cachedLists.find((l) => l.id === activeId);
+        set({
+          initialized: true,
+          googleConfigured,
+          isDemoMode: false,
+          sessionExpired: false,
+          user: callbackSession.user,
+          lists: cachedLists,
+          activeListId: activeId,
+          activeStoreName: activeList?.stores[0]?.name ?? null,
+          pendingSyncListIds: pendingIds,
+          errorMessage: null,
+        });
+        await get().syncNow();
+        return;
+      }
+    } catch (err) {
+      set({
+        initialized: true,
+        googleConfigured,
+        user: null,
+        isDemoMode: false,
+        errorMessage:
+          err instanceof Error ? err.message : 'No se pudo completar el inicio de sesión.',
+      });
+      return;
+    }
+
+    const demoFlag = await loadStorageItem(DEMO_MODE_KEY);
 
     if (demoFlag === 'true') {
       const demoLists = cachedLists.length > 0 ? cachedLists : createDemoLists();
@@ -537,14 +559,14 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Error sincronizando con Google Drive.';
-      const isAuth401 = msg.includes('(401)');
-      if (isAuth401) {
+      const isAuthExpired = msg.includes('(401)') || msg.toLowerCase().includes('sesión expirada');
+      if (isAuthExpired) {
         // Attempt silent renewal automatically before surfacing any banner
         attemptSilentTokenRefresh(get().user?.email);
       }
       set({
-        syncState: navigator.onLine ? (isAuth401 ? 'offline' : 'error') : 'offline',
-        sessionExpired: isAuth401 ? true : get().sessionExpired,
+        syncState: navigator.onLine ? (isAuthExpired ? 'offline' : 'error') : 'offline',
+        sessionExpired: isAuthExpired ? true : get().sessionExpired,
         errorMessage: msg,
       });
     } finally {
