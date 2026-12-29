@@ -1,5 +1,9 @@
 import { create } from 'zustand';
 import {
+  APP_PROPERTY_KEY,
+  APP_PROPERTY_VALUE,
+  DRIVE_DEFAULT_PHOTOS_FOLDER_ID,
+  DRIVE_MAIN_SHEET_ID,
   LIST_FILE_PREFIX,
   type PendingInvitation,
   type ProductItem,
@@ -26,6 +30,7 @@ import {
 import {
   deleteDriveFile,
   ensureListPhotosFolder,
+  ensureSpreadsheetAppProperties,
   listShoppingSpreadsheets,
   renameDriveFile,
   shareFileWithEmail,
@@ -494,6 +499,22 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
           }).catch(() => undefined);
         }
 
+        const resolvedPhotosFolderId =
+          file.appProperties?.photosFolderId ||
+          (file.id === DRIVE_MAIN_SHEET_ID ? DRIVE_DEFAULT_PHOTOS_FOLDER_ID : undefined);
+
+        // Keep main Sheet tagged with fixed appProperties for fast, rename-proof resolution
+        if (
+          !isSharedWithMe &&
+          file.id === DRIVE_MAIN_SHEET_ID &&
+          (file.appProperties?.[APP_PROPERTY_KEY] !== APP_PROPERTY_VALUE ||
+            !file.appProperties?.photosFolderId)
+        ) {
+          void ensureSpreadsheetAppProperties(file.id, DRIVE_DEFAULT_PHOTOS_FOLDER_ID).catch(
+            () => undefined
+          );
+        }
+
         const listData: ShoppingListData = {
           id: file.id,
           name: extractDisplayNameFromFileName(file.name, LIST_FILE_PREFIX),
@@ -501,7 +522,7 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
           ownerEmail: file.owners?.[0]?.emailAddress?.toLowerCase() || user.email,
           ownerName: file.owners?.[0]?.displayName || user.name,
           isSharedWithMe,
-          photosFolderId: file.appProperties?.photosFolderId,
+          photosFolderId: resolvedPhotosFolderId,
           stores: data.stores,
           categories: data.categories,
           products: data.products,
@@ -872,7 +893,8 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
       } else {
         try {
           const folderId =
-            activeList.photosFolderId || (await ensureListPhotosFolder(activeList.name));
+            activeList.photosFolderId ||
+            (await ensureListPhotosFolder(activeList.name, activeList.id));
           photoUrl = await uploadProductPhotoToDrive({
             blob: photo.blob,
             mimeType: photo.mimeType,
@@ -943,7 +965,8 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
     if (!activeList) return;
     try {
       const folderId =
-        activeList.photosFolderId || (await ensureListPhotosFolder(activeList.name));
+        activeList.photosFolderId ||
+        (await ensureListPhotosFolder(activeList.name, activeList.id));
       const driveUrl = await uploadProductPhotoToDrive({
         blob: image.blob,
         mimeType: image.mimeType,

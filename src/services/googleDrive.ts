@@ -4,7 +4,10 @@ import {
   APP_VERSION_KEY,
   APP_VERSION_VALUE,
   DRIVE_APP_FOLDER,
+  DRIVE_DEFAULT_PHOTOS_FOLDER_ID,
+  DRIVE_MAIN_SHEET_ID,
   DRIVE_PHOTOS_FOLDER,
+  DRIVE_ROOT_FOLDER_ID,
   LIST_FILE_PREFIX,
 } from '../types/shopping';
 import { getAccessToken } from './googleAuth';
@@ -66,21 +69,57 @@ async function createFolder(name: string, parentId?: string): Promise<string> {
   return data.id;
 }
 
+async function isAccessibleFolderId(folderId: string): Promise<boolean> {
+  if (!folderId) return false;
+  try {
+    const res = await driveFetch(
+      `${DRIVE_API}/files/${encodeURIComponent(folderId)}?fields=id,mimeType,trashed`
+    );
+    const meta = (await res.json()) as { id?: string; mimeType?: string; trashed?: boolean };
+    return (
+      Boolean(meta.id) &&
+      meta.mimeType === 'application/vnd.google-apps.folder' &&
+      meta.trashed !== true
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function ensureAppFolders(): Promise<{ rootFolderId: string; photosFolderId: string }> {
-  let rootFolderId = await findFolder(DRIVE_APP_FOLDER);
+  let rootFolderId: string | null = (await isAccessibleFolderId(DRIVE_ROOT_FOLDER_ID))
+    ? DRIVE_ROOT_FOLDER_ID
+    : null;
+  if (!rootFolderId) {
+    rootFolderId = await findFolder(DRIVE_APP_FOLDER);
+  }
   if (!rootFolderId) {
     rootFolderId = await createFolder(DRIVE_APP_FOLDER);
   }
-  let photosFolderId = await findFolder(DRIVE_PHOTOS_FOLDER, rootFolderId);
+
+  let photosFolderId: string | null = (await isAccessibleFolderId(DRIVE_DEFAULT_PHOTOS_FOLDER_ID))
+    ? DRIVE_DEFAULT_PHOTOS_FOLDER_ID
+    : null;
+  if (!photosFolderId) {
+    photosFolderId = await findFolder(DRIVE_PHOTOS_FOLDER, rootFolderId);
+  }
   if (!photosFolderId) {
     photosFolderId = await createFolder(DRIVE_PHOTOS_FOLDER, rootFolderId);
   }
   return { rootFolderId, photosFolderId };
 }
 
-export async function ensureListPhotosFolder(listName: string): Promise<string> {
-  const { photosFolderId } = await ensureAppFolders();
+export async function ensureListPhotosFolder(listName: string, listId?: string): Promise<string> {
   const safeName = listName.trim() || 'General';
+  if (
+    listId === DRIVE_MAIN_SHEET_ID ||
+    safeName.toLowerCase() === 'lista de compras'
+  ) {
+    if (await isAccessibleFolderId(DRIVE_DEFAULT_PHOTOS_FOLDER_ID)) {
+      return DRIVE_DEFAULT_PHOTOS_FOLDER_ID;
+    }
+  }
+  const { photosFolderId } = await ensureAppFolders();
   let folderId = await findFolder(safeName, photosFolderId);
   if (!folderId) {
     folderId = await createFolder(safeName, photosFolderId);
@@ -94,6 +133,7 @@ export async function listShoppingSpreadsheets(): Promise<{
 }> {
   const fields = 'files(id,name,mimeType,shared,owners(displayName,emailAddress),appProperties)';
   const matchesApp = (f: DriveFileMeta) =>
+    f.id === DRIVE_MAIN_SHEET_ID ||
     f.appProperties?.[APP_PROPERTY_KEY] === APP_PROPERTY_VALUE ||
     f.name.startsWith(LIST_FILE_PREFIX);
 
@@ -117,6 +157,23 @@ export async function listShoppingSpreadsheets(): Promise<{
     owned: (ownedData.files ?? []).filter(matchesApp),
     sharedWithMe: (sharedData.files ?? []).filter(matchesApp),
   };
+}
+
+export async function ensureSpreadsheetAppProperties(
+  fileId: string,
+  photosFolderId: string
+): Promise<void> {
+  await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      appProperties: {
+        [APP_PROPERTY_KEY]: APP_PROPERTY_VALUE,
+        [APP_VERSION_KEY]: APP_VERSION_VALUE,
+        photosFolderId,
+      },
+    }),
+  });
 }
 
 export async function tagAndMoveSpreadsheetToAppFolder(

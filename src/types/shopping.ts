@@ -76,6 +76,12 @@ export interface SheetSyncOperation {
   type: 'FULL_SYNC';
 }
 
+// Fixed Google Drive IDs (primary resources resolved by ID, never by name)
+export const DRIVE_ROOT_FOLDER_ID = '1bZ_8EG-7bxqQCCqu-apaCIQ5AVpaQzUl';
+export const DRIVE_MAIN_SHEET_ID = '1vuWZvloo4IE2xD_oUcuYBLQrazHDvBB3TPysmJXWA4c';
+export const DRIVE_DEFAULT_PHOTOS_FOLDER_ID = '1iOpILlVIPQWn_CLOG-70AVwydadCJa_V';
+
+// Fallback names / prefixes (used only if fixed IDs are inaccessible by another account)
 export const DRIVE_APP_FOLDER = 'ListasDeComprasApp';
 export const DRIVE_PHOTOS_FOLDER = 'Fotos';
 export const LIST_FILE_PREFIX = 'Lista de Compras - ';
