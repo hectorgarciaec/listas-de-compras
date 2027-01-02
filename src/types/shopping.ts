@@ -29,7 +29,10 @@ export interface ProductItem {
   photoUrl: string;
   checked: boolean;
   updatedAt: string;
+  location?: string;
 }
+
+export type StoreGroupMode = 'category' | 'location';
 
 export type ShareStatus = 'Pendiente' | 'Aceptada' | 'Rechazada';
 

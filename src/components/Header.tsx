@@ -44,6 +44,8 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const {
     user,
+    isDemoMode,
+    googleConfigured,
     lists,
     activeListId,
     invitations,
@@ -52,6 +54,7 @@ export const Header: React.FC<HeaderProps> = ({
     uncheckAllCheckedProducts,
     getActiveSheetUrl,
     syncNow,
+    loginWithGoogle,
     logout,
     showToast,
   } = useShoppingStore();
@@ -274,19 +277,35 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <div className="px-3.5 pb-2 mb-1 border-b border-slate-100">
                   <p className="text-sm font-semibold text-slate-900 truncate">
-                    {user?.name || 'Usuario'}
+                    {isDemoMode ? 'Modo local' : user?.name || 'Usuario'}
                   </p>
-                  <p className="text-xs text-slate-500 truncate">{user?.email}</p>
+                  <p className="text-xs text-slate-500 truncate">
+                    {isDemoMode ? 'Sin sincronizar con Google' : user?.email}
+                  </p>
                 </div>
-                <MenuButton
-                  icon={<LogOut className="w-4 h-4 text-red-600" />}
-                  label="Cerrar sesión"
-                  danger
-                  onClick={() => {
-                    setProfileOpen(false);
-                    void logout();
-                  }}
-                />
+                {isDemoMode ? (
+                  <MenuButton
+                    icon={<RefreshCw className="w-4 h-4 text-teal-700" />}
+                    label="Conectar Google Sheets"
+                    subtitle={
+                      googleConfigured ? 'Sincroniza tus listas en la nube' : 'Requiere Client ID'
+                    }
+                    onClick={() => {
+                      setProfileOpen(false);
+                      void loginWithGoogle();
+                    }}
+                  />
+                ) : (
+                  <MenuButton
+                    icon={<LogOut className="w-4 h-4 text-red-600" />}
+                    label="Cerrar sesión"
+                    danger
+                    onClick={() => {
+                      setProfileOpen(false);
+                      void logout();
+                    }}
+                  />
+                )}
               </div>
             )}
           </div>

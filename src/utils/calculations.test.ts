@@ -3,6 +3,7 @@ import {
   calculateProductTotal,
   calculateStoreTotal,
   getAvailableCategoriesAcrossStores,
+  getStoreLocations,
   healSheetData,
   isListActivelyShared,
   normalizePhotoUrl,
@@ -175,5 +176,23 @@ describe('calculations', () => {
     expect(normalizePhotoUrl('https://lh3.googleusercontent.com/d/xyz=w1024')).toBe(
       'https://lh3.googleusercontent.com/d/xyz=w1024'
     );
+  });
+
+  it('reads optional Ubicacion column L and sorts store locations naturally', () => {
+    const healed = healSheetData({
+      rawStores: [['t1', 'Supermaxi', 1]],
+      rawCategories: [['c1', 'Supermaxi', 'Despensa', 1]],
+      rawProducts: [
+        ['p1', 'Supermaxi', 'Despensa', 1, 'Arroz', 1, 2, 2, '', 'FALSE', '2027-01-01', 'Pasillo 10'],
+        ['p2', 'Supermaxi', 'Despensa', 2, 'Leche', 1, 1.5, 1.5, '', 'FALSE', '2027-01-01', 'Pasillo 2'],
+        ['p3', 'Supermaxi', 'Despensa', 3, 'Sal', 1, 0.8, 0.8, '', 'FALSE', '2027-01-01'],
+      ],
+      rawShares: [],
+    });
+
+    expect(healed.wasHealed).toBe(false);
+    expect(healed.products[0].location).toBe('Pasillo 10');
+    expect(healed.products[2].location).toBe('');
+    expect(getStoreLocations(healed.products, 'Supermaxi')).toEqual(['Pasillo 2', 'Pasillo 10']);
   });
 });

@@ -26,6 +26,7 @@ const HEADER_PRODUCTOS = [
   'Foto_URL',
   'Tachado',
   'Actualizado_En',
+  'Ubicacion',
 ];
 const HEADER_COMPARTIDOS = [
   'Email_Invitado',
@@ -90,7 +91,7 @@ export async function createShoppingSpreadsheet(listName: string): Promise<{
       data: [
         { range: `${SHEET_TABS.TIENDAS}!A1:C1`, values: [HEADER_TIENDAS] },
         { range: `${SHEET_TABS.CATEGORIAS}!A1:D1`, values: [HEADER_CATEGORIAS] },
-        { range: `${SHEET_TABS.PRODUCTOS}!A1:K1`, values: [HEADER_PRODUCTOS] },
+        { range: `${SHEET_TABS.PRODUCTOS}!A1:L1`, values: [HEADER_PRODUCTOS] },
         { range: `${SHEET_TABS.COMPARTIDOS}!A1:F1`, values: [HEADER_COMPARTIDOS] },
       ],
     }),
@@ -152,7 +153,7 @@ export async function readShoppingSpreadsheet(spreadsheetId: string): Promise<{
   const ranges = [
     `${SHEET_TABS.TIENDAS}!A2:C`,
     `${SHEET_TABS.CATEGORIAS}!A2:D`,
-    `${SHEET_TABS.PRODUCTOS}!A2:K`,
+    `${SHEET_TABS.PRODUCTOS}!A2:L`,
     `${SHEET_TABS.COMPARTIDOS}!A2:F`,
   ]
     .map((r) => `ranges=${encodeURIComponent(r)}`)
@@ -192,7 +193,7 @@ export async function writeShoppingSpreadsheet(params: {
       ranges: [
         `${SHEET_TABS.TIENDAS}!A2:C`,
         `${SHEET_TABS.CATEGORIAS}!A2:D`,
-        `${SHEET_TABS.PRODUCTOS}!A2:K`,
+        `${SHEET_TABS.PRODUCTOS}!A2:L`,
         `${SHEET_TABS.COMPARTIDOS}!A2:F`,
       ],
     }),
@@ -222,6 +223,7 @@ export async function writeShoppingSpreadsheet(params: {
       p.photoUrl || '',
       p.checked ? 'TRUE' : 'FALSE',
       p.updatedAt || new Date().toISOString(),
+      p.location || '',
     ];
   });
 
@@ -237,7 +239,7 @@ export async function writeShoppingSpreadsheet(params: {
   const updates: Array<{ range: string; values: Array<Array<string | number>> }> = [
     { range: `${SHEET_TABS.TIENDAS}!A1:C1`, values: [HEADER_TIENDAS] },
     { range: `${SHEET_TABS.CATEGORIAS}!A1:D1`, values: [HEADER_CATEGORIAS] },
-    { range: `${SHEET_TABS.PRODUCTOS}!A1:K1`, values: [HEADER_PRODUCTOS] },
+    { range: `${SHEET_TABS.PRODUCTOS}!A1:L1`, values: [HEADER_PRODUCTOS] },
     { range: `${SHEET_TABS.COMPARTIDOS}!A1:F1`, values: [HEADER_COMPARTIDOS] },
   ];
 
@@ -255,7 +257,7 @@ export async function writeShoppingSpreadsheet(params: {
   }
   if (prodRows.length > 0) {
     updates.push({
-      range: `${SHEET_TABS.PRODUCTOS}!A2:K${prodRows.length + 1}`,
+      range: `${SHEET_TABS.PRODUCTOS}!A2:L${prodRows.length + 1}`,
       values: prodRows,
     });
   }

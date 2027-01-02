@@ -4,6 +4,7 @@ import {
   Check,
   Image as ImageIcon,
   Mail,
+  MapPin,
   Pencil,
   Plus,
   Trash2,
@@ -14,6 +15,7 @@ import {
 import type { ProductItem } from '../types/shopping';
 import {
   getAvailableCategoriesAcrossStores,
+  getStoreLocations,
   isListActivelyShared,
   parseNumericValue,
 } from '../utils/calculations';
@@ -238,8 +240,22 @@ export const ManageStoresModal: React.FC<{ onClose: () => void }> = ({ onClose }
 
   if (!active) return null;
 
+  const commitStoreRename = (storeId: string) => {
+    const trimmed = draft.trim();
+    if (trimmed) {
+      renameStore(storeId, trimmed);
+    }
+    setEditingId(null);
+    setDraft('');
+  };
+
+  const cancelStoreRename = () => {
+    setEditingId(null);
+    setDraft('');
+  };
+
   return (
-    <ModalShell title="Gestionar tiendas" onClose={onClose}>
+    <ModalShell title="Gestionar tiendas" onClose={onClose} testId="manage-stores-modal">
       <div className="space-y-2">
         {active.stores.length === 0 ? (
           <p className="text-sm text-slate-500 text-center py-4">No hay tiendas en esta lista.</p>
@@ -250,47 +266,78 @@ export const ManageStoresModal: React.FC<{ onClose: () => void }> = ({ onClose }
               className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50"
             >
               {editingId === store.id ? (
-                <input
-                  type="text"
-                  autoFocus
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onBlur={() => {
-                    if (draft.trim()) renameStore(store.id, draft.trim());
-                    setEditingId(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      if (draft.trim()) renameStore(store.id, draft.trim());
-                      setEditingId(null);
-                    }
-                  }}
-                  className="flex-1 rounded-lg border border-teal-600 px-2.5 py-1 text-sm bg-white"
-                />
+                <>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitStoreRename(store.id);
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        cancelStoreRename();
+                      }
+                    }}
+                    data-testid={`input-store-name-${store.id}`}
+                    className="flex-1 min-w-0 rounded-lg border border-teal-600 px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+                  />
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      commitStoreRename(store.id);
+                    }}
+                    onClick={() => commitStoreRename(store.id)}
+                    aria-label="Guardar nombre de tienda"
+                    data-testid={`save-store-btn-${store.id}`}
+                    className="p-1.5 rounded-lg bg-teal-700 text-white hover:bg-teal-800 shrink-0"
+                  >
+                    <Check className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      cancelStoreRename();
+                    }}
+                    onClick={cancelStoreRename}
+                    aria-label="Cancelar edición"
+                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200 shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </>
               ) : (
-                <span className="text-sm font-medium text-slate-800 truncate flex-1">
-                  {store.name}
-                </span>
+                <>
+                  <span className="text-sm font-medium text-slate-800 truncate flex-1">
+                    {store.name}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(store.id);
+                      setDraft(store.name);
+                    }}
+                    aria-label="Renombrar tienda"
+                    data-testid={`edit-store-btn-${store.id}`}
+                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200 shrink-0"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteStore(store.id)}
+                    aria-label="Eliminar tienda"
+                    data-testid={`delete-store-btn-${store.id}`}
+                    className="p-1.5 rounded-lg text-red-500 hover:bg-red-100 shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingId(store.id);
-                  setDraft(store.name);
-                }}
-                aria-label="Renombrar tienda"
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200"
-              >
-                <Pencil className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => deleteStore(store.id)}
-                aria-label="Eliminar tienda"
-                className="p-1.5 rounded-lg text-red-500 hover:bg-red-100"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
             </div>
           ))
         )}
@@ -533,10 +580,14 @@ export const AddProductModal: React.FC<{
   categoryName: string;
   onClose: () => void;
 }> = ({ categoryName, onClose }) => {
-  const { activeStoreName, addProduct, showToast } = useShoppingStore();
+  const { lists, activeListId, activeStoreName, addProduct, showToast } = useShoppingStore();
+  const activeList = lists.find((l) => l.id === activeListId);
+  const existingLocations =
+    activeList && activeStoreName ? getStoreLocations(activeList.products, activeStoreName) : [];
   const [name, setName] = useState('');
   const [qtyStr, setQtyStr] = useState('1');
   const [priceStr, setPriceStr] = useState('0');
+  const [location, setLocation] = useState('');
   const [photo, setPhoto] = useState<CompressedImage | null>(null);
   const [busy, setBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -585,6 +636,7 @@ export const AddProductModal: React.FC<{
       name: name.trim(),
       quantity: Math.max(0, parseNumericValue(qtyStr, 1)),
       unitPrice: Math.max(0, parseNumericValue(priceStr, 0)),
+      location: location.trim(),
       photo,
     });
     setBusy(false);
@@ -636,6 +688,29 @@ export const AddProductModal: React.FC<{
               className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm tabular-nums focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
             />
           </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 mb-1 flex items-center gap-1">
+            <MapPin className="w-3.5 h-3.5 text-teal-700" />
+            Ubicación / Pasillo (opcional)
+          </label>
+          <input
+            type="text"
+            list="store-locations-list"
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            placeholder="Ej. Pasillo 4, Refrigerados, Entrada..."
+            data-testid="new-product-location"
+            className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+          />
+          {existingLocations.length > 0 && (
+            <datalist id="store-locations-list">
+              {existingLocations.map((loc) => (
+                <option key={loc} value={loc} />
+              ))}
+            </datalist>
+          )}
         </div>
 
         <div>
@@ -691,6 +766,159 @@ export const AddProductModal: React.FC<{
           className="w-full rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white font-semibold text-sm py-3 transition-colors"
         >
           {busy ? 'Guardando...' : 'Agregar producto'}
+        </button>
+      </form>
+    </ModalShell>
+  );
+};
+
+/* ---------- 9b. Edit Product Details Modal (Move category + edit location/pasillo) ---------- */
+export const EditProductModal: React.FC<{
+  product: ProductItem;
+  onClose: () => void;
+}> = ({ product, onClose }) => {
+  const { lists, activeListId, updateProduct, moveProductToCategory, showToast } =
+    useShoppingStore();
+  const activeList = lists.find((l) => l.id === activeListId);
+  const storeCategories = activeList
+    ? activeList.categories
+        .filter((c) => c.storeName.toLowerCase() === product.storeName.toLowerCase())
+        .sort((a, b) => a.order - b.order)
+    : [];
+  const existingLocations = activeList
+    ? getStoreLocations(activeList.products, product.storeName)
+    : [];
+
+  const [name, setName] = useState(product.name);
+  const [qtyStr, setQtyStr] = useState(String(product.quantity));
+  const [priceStr, setPriceStr] = useState(String(product.unitPrice));
+  const [categoryName, setCategoryName] = useState(product.categoryName);
+  const [location, setLocation] = useState(product.location ?? '');
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    const categoryChanged = categoryName.toLowerCase() !== product.categoryName.toLowerCase();
+    updateProduct(product.id, {
+      name: name.trim(),
+      quantity: Math.max(0, parseNumericValue(qtyStr, product.quantity)),
+      unitPrice: Math.max(0, parseNumericValue(priceStr, product.unitPrice)),
+      location: location.trim(),
+    });
+    if (categoryChanged) {
+      moveProductToCategory(product.id, categoryName);
+      showToast(`Movido a "${categoryName}".`);
+    } else {
+      showToast('Producto actualizado.');
+    }
+    onClose();
+  };
+
+  return (
+    <ModalShell title="Detalles del producto" onClose={onClose} testId="edit-product-modal">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 mb-1">Nombre</label>
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            data-testid="edit-product-name"
+            className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Cantidad</label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={qtyStr}
+              onChange={(e) => setQtyStr(e.target.value)}
+              data-testid="edit-product-qty"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm tabular-nums focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Precio por unidad ($)
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={priceStr}
+              onChange={(e) => setPriceStr(e.target.value)}
+              data-testid="edit-product-price"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm tabular-nums focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 mb-1">Categoría</label>
+          <select
+            value={categoryName}
+            onChange={(e) => setCategoryName(e.target.value)}
+            data-testid="edit-product-category"
+            className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+          >
+            {storeCategories.map((cat) => (
+              <option key={cat.id} value={cat.name}>
+                {cat.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 mb-1 flex items-center gap-1">
+            <MapPin className="w-3.5 h-3.5 text-teal-700" />
+            Ubicación / Pasillo en {product.storeName}
+          </label>
+          <input
+            type="text"
+            list="edit-store-locations-list"
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            placeholder="Ej. Pasillo 4, Refrigerados, Entrada..."
+            data-testid="edit-product-location"
+            className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+          />
+          {existingLocations.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {existingLocations.map((loc) => (
+                <button
+                  key={loc}
+                  type="button"
+                  onClick={() => setLocation(loc)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+                    location.trim().toLowerCase() === loc.toLowerCase()
+                      ? 'bg-teal-700 border-teal-700 text-white'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-teal-500'
+                  }`}
+                >
+                  {loc}
+                </button>
+              ))}
+            </div>
+          )}
+          {existingLocations.length > 0 && (
+            <datalist id="edit-store-locations-list">
+              {existingLocations.map((loc) => (
+                <option key={loc} value={loc} />
+              ))}
+            </datalist>
+          )}
+        </div>
+
+        <button
+          type="submit"
+          disabled={!name.trim()}
+          data-testid="edit-product-submit"
+          className="w-full rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white font-semibold text-sm py-3 transition-colors"
+        >
+          Guardar cambios
         </button>
       </form>
     </ModalShell>

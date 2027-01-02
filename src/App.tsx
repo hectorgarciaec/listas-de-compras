@@ -1,8 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  TouchSensor,
+  closestCorners,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
+import { arrayMove } from '@dnd-kit/sortable';
 import { ArrowUp, RefreshCw, ShoppingBag, Store, WifiOff } from 'lucide-react';
 import type { CategoryItem, ProductItem } from './types/shopping';
+import { getStoreLocations, normalizeName } from './utils/calculations';
 import { useShoppingStore } from './store/useShoppingStore';
-import { LoginScreen } from './components/LoginScreen';
 import { Header } from './components/Header';
 import { StoreStrip } from './components/StoreStrip';
 import { CategorySection } from './components/CategorySection';
@@ -11,6 +23,7 @@ import {
   AddProductModal,
   AddStoreModal,
   ConfirmModal,
+  EditProductModal,
   InvitationsModal,
   ListSelectorModal,
   ManageStoresModal,
@@ -47,17 +60,28 @@ export default function App() {
     initialize,
     loginWithGoogle,
     syncNow,
+    getStoreGroupMode,
     toggleProductChecked,
     updateProduct,
     deleteProduct,
     renameCategory,
     deleteCategory,
     reorderProductsInCategory,
+    moveProductToCategory,
+    moveProductToLocation,
     deleteList,
+    showToast,
   } = useShoppingStore();
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 120, tolerance: 8 } })
+  );
 
   const [modal, setModal] = useState<ModalType>(null);
   const [addProductCategory, setAddProductCategory] = useState<string | null>(null);
+  const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
+  const [activeDragProduct, setActiveDragProduct] = useState<ProductItem | null>(null);
   const [viewingPhotoProduct, setViewingPhotoProduct] = useState<ProductItem | null>(null);
   const [pickingPhotoProduct, setPickingPhotoProduct] = useState<ProductItem | null>(null);
   const [deletingProduct, setDeletingProduct] = useState<ProductItem | null>(null);
@@ -138,16 +162,100 @@ export default function App() {
     );
   }
 
-  if (!user) {
-    return <LoginScreen />;
-  }
-
   const activeList = lists.find((l) => l.id === activeListId) ?? null;
+  const groupMode = activeStoreName ? getStoreGroupMode(activeStoreName) : 'category';
   const storeCategories = activeList && activeStoreName
     ? activeList.categories
         .filter((c) => c.storeName.toLowerCase() === activeStoreName.toLowerCase())
         .sort((a, b) => a.order - b.order)
     : [];
+  const storeProducts = activeList && activeStoreName
+    ? activeList.products.filter(
+        (p) => p.storeName.toLowerCase() === activeStoreName.toLowerCase()
+      )
+    : [];
+  const storeLocations =
+    activeList && activeStoreName ? getStoreLocations(activeList.products, activeStoreName) : [];
+  const unlocatedProducts = storeProducts.filter((p) => !normalizeName(p.location ?? ''));
+
+  const handleDragStart = (event: DragStartEvent) => {
+    const prod = storeProducts.find((p) => p.id === event.active.id) ?? null;
+    setActiveDragProduct(prod);
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    setActiveDragProduct(null);
+    const { active, over } = event;
+    if (!over || !activeStoreName) return;
+
+    const draggedProd = storeProducts.find((p) => p.id === active.id);
+    if (!draggedProd) return;
+
+    const overData = over.data.current as
+      | { type?: string; mode?: string; groupName?: string; product?: ProductItem }
+      | undefined;
+
+    if (groupMode === 'category') {
+      const targetCategoryName =
+        overData?.type === 'group'
+          ? overData.groupName
+          : overData?.type === 'product'
+          ? overData.product?.categoryName
+          : undefined;
+      if (!targetCategoryName) return;
+
+      const sameCategory =
+        draggedProd.categoryName.toLowerCase() === targetCategoryName.toLowerCase();
+      const targetItems = storeProducts
+        .filter((p) => p.categoryName.toLowerCase() === targetCategoryName.toLowerCase())
+        .sort((a, b) => a.order - b.order);
+
+      if (sameCategory) {
+        if (active.id === over.id) return;
+        const oldIndex = targetItems.findIndex((p) => p.id === active.id);
+        const newIndex = targetItems.findIndex((p) => p.id === over.id);
+        if (oldIndex === -1 || newIndex === -1) return;
+        const reordered = arrayMove(targetItems, oldIndex, newIndex);
+        reorderProductsInCategory(
+          activeStoreName,
+          targetCategoryName,
+          reordered.map((p) => p.id)
+        );
+      } else {
+        const destWithout = targetItems.filter((p) => p.id !== draggedProd.id);
+        const overIndex =
+          overData?.type === 'product'
+            ? destWithout.findIndex((p) => p.id === over.id)
+            : -1;
+        const targetOrder = overIndex >= 0 ? overIndex + 1 : destWithout.length + 1;
+        moveProductToCategory(draggedProd.id, targetCategoryName, targetOrder);
+        showToast(`Movido a "${targetCategoryName}".`);
+      }
+      return;
+    }
+
+    // Location grouping mode
+    const rawTargetLoc =
+      overData?.type === 'group'
+        ? overData.groupName
+        : overData?.type === 'product'
+        ? normalizeName(overData.product?.location ?? '') || 'Sin ubicación'
+        : undefined;
+    if (rawTargetLoc === undefined) return;
+    const normalizedTargetLoc = rawTargetLoc === 'Sin ubicación' ? '' : rawTargetLoc;
+    const targetItems = storeProducts
+      .filter(
+        (p) => normalizeName(p.location ?? '').toLowerCase() === normalizedTargetLoc.toLowerCase()
+      )
+      .sort((a, b) => a.order - b.order);
+    const destWithout = targetItems.filter((p) => p.id !== draggedProd.id);
+    const overIndex =
+      overData?.type === 'product'
+        ? destWithout.findIndex((p) => p.id === over.id)
+        : -1;
+    const targetOrder = overIndex >= 0 ? overIndex + 1 : destWithout.length + 1;
+    moveProductToLocation(draggedProd.id, normalizedTargetLoc, targetOrder);
+  };
 
   return (
     <div
@@ -259,32 +367,109 @@ export default function App() {
               + Categoría
             </button>
           </div>
+        ) : groupMode === 'location' ? (
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCorners}
+            onDragStart={handleDragStart}
+            onDragEnd={handleDragEnd}
+          >
+            <div className="space-y-3">
+              {storeLocations.map((loc) => {
+                const locProducts = storeProducts.filter(
+                  (p) => normalizeName(p.location ?? '').toLowerCase() === loc.toLowerCase()
+                );
+                return (
+                  <CategorySection
+                    key={`loc-${loc}`}
+                    dropId={`loc::${loc}`}
+                    mode="location"
+                    displayTitle={loc}
+                    collapseStorageKey={`loc_collapsed_${activeListId}_${activeStoreName}_${loc}`}
+                    products={locProducts}
+                    onToggleCheck={toggleProductChecked}
+                    onUpdateProduct={updateProduct}
+                    onEditProductDetails={(prod) => setEditingProduct(prod)}
+                    onRequestDeleteProduct={(prod) => setDeletingProduct(prod)}
+                    onOpenPhoto={(prod) => setViewingPhotoProduct(prod)}
+                    onPickPhotoDirect={(prod) => handlePickPhotoDirect(prod)}
+                  />
+                );
+              })}
+
+              {unlocatedProducts.length > 0 && (
+                <CategorySection
+                  key="loc-unlocated"
+                  dropId="loc::Sin ubicación"
+                  mode="location"
+                  displayTitle="Sin ubicación"
+                  collapseStorageKey={`loc_collapsed_${activeListId}_${activeStoreName}_unlocated`}
+                  products={unlocatedProducts}
+                  onToggleCheck={toggleProductChecked}
+                  onUpdateProduct={updateProduct}
+                  onEditProductDetails={(prod) => setEditingProduct(prod)}
+                  onRequestDeleteProduct={(prod) => setDeletingProduct(prod)}
+                  onOpenPhoto={(prod) => setViewingPhotoProduct(prod)}
+                  onPickPhotoDirect={(prod) => handlePickPhotoDirect(prod)}
+                />
+              )}
+
+              {storeLocations.length === 0 && unlocatedProducts.length === 0 && (
+                <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center mt-4">
+                  <p className="text-sm font-semibold text-slate-800 mb-1">
+                    No hay productos en {activeStoreName}
+                  </p>
+                </div>
+              )}
+            </div>
+            <DragOverlay>
+              {activeDragProduct ? (
+                <div className="px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold shadow-xl max-w-[260px] truncate">
+                  {activeDragProduct.name}
+                </div>
+              ) : null}
+            </DragOverlay>
+          </DndContext>
         ) : (
-          storeCategories.map((cat) => {
-            const catProducts = activeList.products.filter(
-              (p) =>
-                p.storeName.toLowerCase() === activeStoreName.toLowerCase() &&
-                p.categoryName.toLowerCase() === cat.name.toLowerCase()
-            );
-            return (
-              <CategorySection
-                key={cat.id}
-                category={cat}
-                products={catProducts}
-                onAddProduct={(catName) => setAddProductCategory(catName)}
-                onRenameCategory={renameCategory}
-                onRequestDeleteCategory={(category) => setDeletingCategory(category)}
-                onToggleCheck={toggleProductChecked}
-                onUpdateProduct={updateProduct}
-                onRequestDeleteProduct={(prod) => setDeletingProduct(prod)}
-                onOpenPhoto={(prod) => setViewingPhotoProduct(prod)}
-                onPickPhotoDirect={(prod) => handlePickPhotoDirect(prod)}
-                onReorder={(catName, orderedIds) =>
-                  reorderProductsInCategory(activeStoreName, catName, orderedIds)
-                }
-              />
-            );
-          })
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCorners}
+            onDragStart={handleDragStart}
+            onDragEnd={handleDragEnd}
+          >
+            <div className="space-y-3">
+              {storeCategories.map((cat) => {
+                const catProducts = storeProducts.filter(
+                  (p) => p.categoryName.toLowerCase() === cat.name.toLowerCase()
+                );
+                return (
+                  <CategorySection
+                    key={cat.id}
+                    dropId={`cat::${cat.id}`}
+                    mode="category"
+                    category={cat}
+                    products={catProducts}
+                    onAddProduct={(catName) => setAddProductCategory(catName)}
+                    onRenameCategory={renameCategory}
+                    onRequestDeleteCategory={(category) => setDeletingCategory(category)}
+                    onToggleCheck={toggleProductChecked}
+                    onUpdateProduct={updateProduct}
+                    onEditProductDetails={(prod) => setEditingProduct(prod)}
+                    onRequestDeleteProduct={(prod) => setDeletingProduct(prod)}
+                    onOpenPhoto={(prod) => setViewingPhotoProduct(prod)}
+                    onPickPhotoDirect={(prod) => handlePickPhotoDirect(prod)}
+                  />
+                );
+              })}
+            </div>
+            <DragOverlay>
+              {activeDragProduct ? (
+                <div className="px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold shadow-xl max-w-[260px] truncate">
+                  {activeDragProduct.name}
+                </div>
+              ) : null}
+            </DragOverlay>
+          </DndContext>
         )}
 
         {isDemoMode && (
@@ -342,6 +527,12 @@ export default function App() {
         <AddProductModal
           categoryName={addProductCategory}
           onClose={() => setAddProductCategory(null)}
+        />
+      )}
+      {editingProduct && (
+        <EditProductModal
+          product={editingProduct}
+          onClose={() => setEditingProduct(null)}
         />
       )}
       {viewingPhotoProduct && (

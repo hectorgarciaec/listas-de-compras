@@ -1,17 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Camera, Check, Menu, Trash2 } from 'lucide-react';
-import type { ProductItem } from '../types/shopping';
+import { Camera, Check, MapPin, Menu, SlidersHorizontal, Trash2 } from 'lucide-react';
+import type { ProductItem, StoreGroupMode } from '../types/shopping';
 import { formatQuantity, formatUSD, parseNumericValue } from '../utils/calculations';
 
 interface ProductRowProps {
   product: ProductItem;
+  groupMode?: StoreGroupMode;
   onToggleCheck: (id: string) => void;
   onUpdate: (
     id: string,
-    patch: Partial<Pick<ProductItem, 'name' | 'quantity' | 'unitPrice'>>
+    patch: Partial<
+      Pick<ProductItem, 'name' | 'quantity' | 'unitPrice' | 'categoryName' | 'location'>
+    >
   ) => void;
+  onEditDetails?: (product: ProductItem) => void;
   onRequestDelete: (product: ProductItem) => void;
   onOpenPhoto: (product: ProductItem) => void;
   onPickPhotoDirect: (product: ProductItem) => void;
@@ -22,14 +26,22 @@ const SWIPE_MAX = 112;
 
 export const ProductRow: React.FC<ProductRowProps> = ({
   product,
+  groupMode = 'category',
   onToggleCheck,
   onUpdate,
+  onEditDetails,
   onRequestDelete,
   onOpenPhoto,
   onPickPhotoDirect,
 }) => {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
-    useSortable({ id: product.id });
+    useSortable({
+      id: product.id,
+      data: {
+        type: 'product',
+        product,
+      },
+    });
 
   const sortableStyle: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -203,7 +215,7 @@ export const ProductRow: React.FC<ProductRowProps> = ({
           </button>
         </div>
 
-        {/* 2. Nombre (inline edit + trash button) */}
+        {/* 2. Nombre (inline edit + metadata badge for location/category) */}
         <div className="px-1.5 py-2 min-w-0">
           {editingField === 'name' ? (
             <div className="flex items-center gap-1">
@@ -217,6 +229,20 @@ export const ProductRow: React.FC<ProductRowProps> = ({
                 data-testid={`input-name-${product.id}`}
                 className="w-full min-w-0 text-[13px] bg-white border border-teal-600 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
               />
+              {onEditDetails && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setEditingField(null);
+                    onEditDetails(product);
+                  }}
+                  aria-label="Editar categoría y ubicación"
+                  className="p-1.5 rounded-lg text-teal-700 hover:bg-teal-50 shrink-0"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onMouseDown={(e) => {
@@ -231,14 +257,38 @@ export const ProductRow: React.FC<ProductRowProps> = ({
               </button>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => startEdit('name')}
-              data-testid={`cell-name-${product.id}`}
-              className={`w-full text-left text-[13px] font-medium text-slate-900 leading-snug break-words ${strikeClass}`}
-            >
-              {product.name}
-            </button>
+            <div className="min-w-0">
+              <button
+                type="button"
+                onClick={() => startEdit('name')}
+                data-testid={`cell-name-${product.id}`}
+                className={`w-full text-left text-[13px] font-medium text-slate-900 leading-snug break-words ${strikeClass}`}
+              >
+                {product.name}
+              </button>
+              {onEditDetails && (
+                <button
+                  type="button"
+                  onClick={() => onEditDetails(product)}
+                  data-testid={`cell-meta-${product.id}`}
+                  className="mt-0.5 inline-flex items-center gap-1 max-w-full text-[10px] font-medium text-slate-400 hover:text-teal-700 transition-colors"
+                >
+                  {groupMode === 'location' ? (
+                    <span className="truncate">{product.categoryName}</span>
+                  ) : product.location ? (
+                    <>
+                      <MapPin className="w-2.5 h-2.5 shrink-0 text-teal-600/80" />
+                      <span className="truncate text-teal-700/90">{product.location}</span>
+                    </>
+                  ) : (
+                    <>
+                      <MapPin className="w-2.5 h-2.5 shrink-0 opacity-60" />
+                      <span>Ubicación</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           )}
         </div>
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { FolderPlus } from 'lucide-react';
+import { FolderPlus, LayoutGrid, MapPin } from 'lucide-react';
 import { calculateStoreTotal, formatUSD } from '../utils/calculations';
 import { useShoppingStore } from '../store/useShoppingStore';
 
@@ -9,12 +9,20 @@ interface StoreStripProps {
 }
 
 export const StoreStrip: React.FC<StoreStripProps> = ({ onOpenAddCategory, onOpenAddStore }) => {
-  const { lists, activeListId, activeStoreName, selectStore } = useShoppingStore();
+  const {
+    lists,
+    activeListId,
+    activeStoreName,
+    selectStore,
+    getStoreGroupMode,
+    setStoreGroupMode,
+  } = useShoppingStore();
   const activeList = lists.find((l) => l.id === activeListId) ?? null;
 
   if (!activeList) return null;
 
   const stores = activeList.stores.slice().sort((a, b) => a.order - b.order);
+  const groupMode = activeStoreName ? getStoreGroupMode(activeStoreName) : 'category';
 
   return (
     <div className="bg-white border-b border-slate-200 px-3 py-2.5">
@@ -75,6 +83,41 @@ export const StoreStrip: React.FC<StoreStripProps> = ({ onOpenAddCategory, onOpe
           <span>+ Categoría</span>
         </button>
       </div>
+
+      {/* View mode toggle: Categoría vs Ubicación / Pasillo */}
+      {activeStoreName && (
+        <div className="max-w-3xl mx-auto mt-2 flex items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-slate-500">Agrupar por:</span>
+          <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setStoreGroupMode(activeStoreName, 'category')}
+              data-testid="group-mode-category"
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                groupMode === 'category'
+                  ? 'bg-white text-teal-800 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <LayoutGrid className="w-3 h-3" />
+              <span>Categoría</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStoreGroupMode(activeStoreName, 'location')}
+              data-testid="group-mode-location"
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                groupMode === 'location'
+                  ? 'bg-white text-teal-800 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <MapPin className="w-3 h-3" />
+              <span>Ubicación</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

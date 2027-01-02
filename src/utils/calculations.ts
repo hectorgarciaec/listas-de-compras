@@ -307,8 +307,9 @@ export function healSheetData(params: {
     const checked = parseBooleanValue(rawChecked);
     if (rawChecked === undefined || String(rawChecked).trim() === '') wasHealed = true;
 
-    // Never mark wasHealed solely for missing timestamp — avoids needless full-sheet rewrites
+    // Never mark wasHealed solely for missing timestamp or optional Ubicacion — avoids needless full-sheet rewrites
     const updatedAt = String(row?.[10] ?? '').trim() || nowIso;
+    const location = normalizeName(String(row?.[11] ?? ''));
 
     products.push({
       id,
@@ -322,6 +323,7 @@ export function healSheetData(params: {
       photoUrl,
       checked,
       updatedAt,
+      location,
     });
   }
 
@@ -354,6 +356,21 @@ export function extractDisplayNameFromFileName(fileName: string, prefix = 'Lista
     return fileName.slice(prefix.length).trim() || fileName;
   }
   return fileName;
+}
+
+export function getStoreLocations(products: ProductItem[], storeName: string): string[] {
+  const target = storeName.trim().toLowerCase();
+  const map = new Map<string, string>();
+  for (const p of products) {
+    if (p.storeName.trim().toLowerCase() !== target) continue;
+    const loc = normalizeName(p.location ?? '');
+    if (!loc) continue;
+    const key = loc.toLowerCase();
+    if (!map.has(key)) map.set(key, loc);
+  }
+  return Array.from(map.values()).sort((a, b) =>
+    a.localeCompare(b, 'es', { numeric: true, sensitivity: 'base' })
+  );
 }
 
 export function cloneListWithUpdatedTotals(list: ShoppingListData): ShoppingListData {

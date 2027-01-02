@@ -8,6 +8,7 @@ import {
   type PendingInvitation,
   type ProductItem,
   type ShoppingListData,
+  type StoreGroupMode,
   type SyncState,
   type UserProfile,
 } from '../types/shopping';
@@ -47,6 +48,30 @@ import type { CompressedImage } from '../utils/image';
 const CACHE_KEY = 'shopping_app_lists_cache_v1';
 const PENDING_QUEUE_KEY = 'shopping_app_pending_sync_v1';
 const DEMO_MODE_KEY = 'shopping_app_demo_active';
+const STORE_GROUP_MODES_KEY = 'shopping_app_store_group_modes_v1';
+
+function loadStoreGroupModes(): Record<string, StoreGroupMode> {
+  try {
+    const raw = localStorage.getItem(STORE_GROUP_MODES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, StoreGroupMode>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveStoreGroupModes(modes: Record<string, StoreGroupMode>) {
+  try {
+    localStorage.setItem(STORE_GROUP_MODES_KEY, JSON.stringify(modes));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function storeModeKey(listId: string | null, storeName: string): string {
+  return `${listId ?? 'default'}::${storeName.trim().toLowerCase()}`;
+}
 
 interface StoreState {
   initialized: boolean;
@@ -59,6 +84,7 @@ interface StoreState {
   invitations: PendingInvitation[];
   activeListId: string | null;
   activeStoreName: string | null;
+  storeGroupModes: Record<string, StoreGroupMode>;
   syncState: SyncState;
   lastSyncedAt: string | null;
   toastMessage: string | null;
@@ -83,6 +109,8 @@ interface StoreState {
 
   // Stores
   selectStore: (storeName: string) => void;
+  getStoreGroupMode: (storeName: string) => StoreGroupMode;
+  setStoreGroupMode: (storeName: string, mode: StoreGroupMode) => void;
   addStore: (name: string) => void;
   renameStore: (storeId: string, newName: string) => void;
   deleteStore: (storeId: string) => void;
@@ -99,11 +127,17 @@ interface StoreState {
     name: string;
     quantity: number;
     unitPrice: number;
+    location?: string;
     photo?: CompressedImage | null;
   }) => Promise<void>;
   updateProduct: (
     productId: string,
-    patch: Partial<Pick<ProductItem, 'name' | 'quantity' | 'unitPrice' | 'photoUrl' | 'checked'>>
+    patch: Partial<
+      Pick<
+        ProductItem,
+        'name' | 'quantity' | 'unitPrice' | 'photoUrl' | 'checked' | 'categoryName' | 'location'
+      >
+    >
   ) => void;
   updateProductPhoto: (productId: string, image: CompressedImage) => Promise<void>;
   removeProductPhoto: (productId: string) => void;
@@ -113,6 +147,16 @@ interface StoreState {
     storeName: string,
     categoryName: string,
     orderedProductIds: string[]
+  ) => void;
+  moveProductToCategory: (
+    productId: string,
+    targetCategoryName: string,
+    targetOrder?: number
+  ) => void;
+  moveProductToLocation: (
+    productId: string,
+    targetLocation: string,
+    targetOrder?: number
   ) => void;
   uncheckAllCheckedProducts: () => void;
 
@@ -124,6 +168,7 @@ interface StoreState {
 
 const syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let isSyncInFlight = false;
+let localMutationVersion = 0;
 
 function persistCache(lists: ShoppingListData[], activeListId: string | null) {
   void saveStorageItem(CACHE_KEY, JSON.stringify({ lists, activeListId }));
@@ -216,6 +261,7 @@ function mutateActiveList(
 ) {
   const { activeListId, lists } = get();
   if (!activeListId) return;
+  localMutationVersion += 1;
   const nextLists = lists.map((l) => (l.id === activeListId ? updater(l) : l));
   set({ lists: nextLists });
   persistCache(nextLists, activeListId);
@@ -233,6 +279,7 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
   invitations: [],
   activeListId: null,
   activeStoreName: null,
+  storeGroupModes: loadStoreGroupModes(),
   syncState: 'idle',
   lastSyncedAt: null,
   toastMessage: null,
@@ -366,11 +413,28 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
       return;
     }
 
+    // No stored Google session yet: enter the app immediately in local mode (no blocking login wall)
+    const localLists = cachedLists.length > 0 ? cachedLists : createDemoLists();
+    const localInvs = createDemoInvitations();
+    const activeId =
+      cachedActiveId && localLists.some((l) => l.id === cachedActiveId)
+        ? cachedActiveId
+        : localLists[0]?.id ?? null;
+    const activeList = localLists.find((l) => l.id === activeId);
     set({
       initialized: true,
       googleConfigured,
-      user: null,
-      isDemoMode: false,
+      isDemoMode: true,
+      sessionExpired: false,
+      user: DEMO_USER,
+      lists: localLists,
+      sharedPendingLists: localInvs.map((d) => d.listData),
+      invitations: localInvs.map((d) => d.invitation),
+      activeListId: activeId,
+      activeStoreName: activeList?.stores[0]?.name ?? null,
+      syncState: 'idle',
+      lastSyncedAt: activeList?.lastSyncedAt ?? null,
+      pendingSyncListIds: pendingIds,
     });
   },
 
@@ -453,11 +517,17 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
     }
 
     isSyncInFlight = true;
+    const syncStartMutationVersion = localMutationVersion;
     set({ syncState: 'syncing' });
     try {
-      // Flush any pending local writes first
-      const pending = [...get().pendingSyncListIds];
+      // Flush any pending local writes first (cancel duplicate debounce timers)
+      const pending = Array.from(new Set([...get().pendingSyncListIds, ...syncTimers.keys()]));
       for (const listId of pending) {
+        const pendingTimer = syncTimers.get(listId);
+        if (pendingTimer) {
+          clearTimeout(pendingTimer);
+          syncTimers.delete(listId);
+        }
         const localList = get().lists.find((l) => l.id === listId);
         if (localList) {
           await writeShoppingSpreadsheet({
@@ -553,6 +623,15 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
         loadedLists.push(listData);
       }
 
+      // Never overwrite local state if the user edited anything while this poll was reading
+      if (
+        localMutationVersion !== syncStartMutationVersion ||
+        syncTimers.size > 0 ||
+        get().pendingSyncListIds.length > 0
+      ) {
+        return;
+      }
+
       const prevActiveId = get().activeListId;
       const nextActiveId =
         prevActiveId && loadedLists.some((l) => l.id === prevActiveId)
@@ -560,10 +639,10 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
           : loadedLists[0]?.id ?? null;
       const nextActiveList = loadedLists.find((l) => l.id === nextActiveId);
       const prevStore = get().activeStoreName;
-      const nextStore =
-        prevStore && nextActiveList?.stores.some((s) => s.name === prevStore)
-          ? prevStore
-          : nextActiveList?.stores[0]?.name ?? null;
+      const matchedStore = prevStore
+        ? nextActiveList?.stores.find((s) => s.name.toLowerCase() === prevStore.toLowerCase())
+        : undefined;
+      const nextStore = matchedStore?.name ?? nextActiveList?.stores[0]?.name ?? null;
 
       const now = new Date().toISOString();
       persistCache(loadedLists, nextActiveId);
@@ -722,6 +801,18 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
 
   selectStore: (storeName) => set({ activeStoreName: storeName }),
 
+  getStoreGroupMode: (storeName) => {
+    const key = storeModeKey(get().activeListId, storeName);
+    return get().storeGroupModes[key] ?? 'category';
+  },
+
+  setStoreGroupMode: (storeName, mode) => {
+    const key = storeModeKey(get().activeListId, storeName);
+    const next = { ...get().storeGroupModes, [key]: mode };
+    saveStoreGroupModes(next);
+    set({ storeGroupModes: next });
+  },
+
   addStore: (name) => {
     const clean = normalizeName(name);
     if (!clean) return;
@@ -745,23 +836,53 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
     const clean = normalizeName(newName);
     if (!clean) return;
     let oldName = '';
+    let didRename = false;
+    const activeList = get().lists.find((l) => l.id === get().activeListId);
+    const target = activeList?.stores.find((s) => s.id === storeId);
+    if (!target) return;
+    if (target.name === clean) return;
+
+    const duplicate = activeList?.stores.some(
+      (s) => s.id !== storeId && s.name.toLowerCase() === clean.toLowerCase()
+    );
+    if (duplicate) {
+      get().showToast(`Ya existe la tienda "${clean}" en esta lista.`);
+      return;
+    }
+
+    oldName = target.name;
+    const oldLower = oldName.toLowerCase();
     mutateActiveList(get, set, (list) => {
-      const target = list.stores.find((s) => s.id === storeId);
-      if (!target) return list;
-      oldName = target.name;
+      didRename = true;
       return {
         ...list,
         stores: list.stores.map((s) => (s.id === storeId ? { ...s, name: clean } : s)),
         categories: list.categories.map((c) =>
-          c.storeName === oldName ? { ...c, storeName: clean } : c
+          c.storeName.toLowerCase() === oldLower ? { ...c, storeName: clean } : c
         ),
         products: list.products.map((p) =>
-          p.storeName === oldName ? { ...p, storeName: clean } : p
+          p.storeName.toLowerCase() === oldLower
+            ? { ...p, storeName: clean, updatedAt: new Date().toISOString() }
+            : p
         ),
       };
     });
-    if (oldName && get().activeStoreName === oldName) {
-      set({ activeStoreName: clean });
+
+    if (didRename) {
+      const updates: Partial<StoreState> = {};
+      if (get().activeStoreName?.toLowerCase() === oldLower) {
+        updates.activeStoreName = clean;
+      }
+      const oldModeKey = storeModeKey(get().activeListId, oldName);
+      const newModeKey = storeModeKey(get().activeListId, clean);
+      if (get().storeGroupModes[oldModeKey]) {
+        const nextModes = { ...get().storeGroupModes, [newModeKey]: get().storeGroupModes[oldModeKey] };
+        delete nextModes[oldModeKey];
+        saveStoreGroupModes(nextModes);
+        updates.storeGroupModes = nextModes;
+      }
+      if (Object.keys(updates).length > 0) set(updates);
+      get().showToast(`Tienda renombrada a "${clean}".`);
     }
   },
 
@@ -878,7 +999,7 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
     if (removedName) get().showToast(`Categoría "${removedName}" eliminada.`);
   },
 
-  addProduct: async ({ storeName, categoryName, name, quantity, unitPrice, photo }) => {
+  addProduct: async ({ storeName, categoryName, name, quantity, unitPrice, location, photo }) => {
     const cleanName = normalizeName(name);
     if (!cleanName) return;
     const qty = Number.isFinite(quantity) && quantity >= 0 ? quantity : 1;
@@ -927,6 +1048,7 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
         photoUrl,
         checked: false,
         updatedAt: now,
+        location: normalizeName(location ?? ''),
       };
       return {
         ...list,
@@ -943,10 +1065,18 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
         if (p.id !== productId) return p;
         const nextQty = patch.quantity !== undefined ? Math.max(0, patch.quantity) : p.quantity;
         const nextUnit = patch.unitPrice !== undefined ? Math.max(0, patch.unitPrice) : p.unitPrice;
+        const nextCategory =
+          patch.categoryName !== undefined
+            ? normalizeName(patch.categoryName) || p.categoryName
+            : p.categoryName;
+        const nextLocation =
+          patch.location !== undefined ? normalizeName(patch.location) : p.location ?? '';
         return {
           ...p,
           ...patch,
           name: patch.name !== undefined ? normalizeName(patch.name) || p.name : p.name,
+          categoryName: nextCategory,
+          location: nextLocation,
           quantity: nextQty,
           unitPrice: nextUnit,
           totalPrice: calculateProductTotal(nextQty, nextUnit),
@@ -1018,6 +1148,96 @@ export const useShoppingStore = create<StoreState>((set, get) => ({
         return newOrder !== undefined ? { ...p, order: newOrder } : p;
       }),
     }));
+  },
+
+  moveProductToCategory: (productId, targetCategoryName, targetOrder) => {
+    const cleanCat = normalizeName(targetCategoryName);
+    if (!cleanCat) return;
+    const now = new Date().toISOString();
+    mutateActiveList(get, set, (list) => {
+      const targetProd = list.products.find((p) => p.id === productId);
+      if (!targetProd) return list;
+
+      const storeLower = targetProd.storeName.toLowerCase();
+      const targetCatLower = cleanCat.toLowerCase();
+      const destItems = list.products
+        .filter(
+          (p) =>
+            p.id !== productId &&
+            p.storeName.toLowerCase() === storeLower &&
+            p.categoryName.toLowerCase() === targetCatLower
+        )
+        .sort((a, b) => a.order - b.order);
+
+      const insertIdx =
+        targetOrder !== undefined
+          ? Math.max(0, Math.min(destItems.length, targetOrder - 1))
+          : destItems.length;
+
+      const updatedProd: ProductItem = {
+        ...targetProd,
+        categoryName: cleanCat,
+        updatedAt: now,
+      };
+      destItems.splice(insertIdx, 0, updatedProd);
+      const orderMap = new Map<string, number>();
+      destItems.forEach((item, idx) => orderMap.set(item.id, idx + 1));
+
+      return {
+        ...list,
+        products: list.products.map((p) => {
+          if (p.id === productId) {
+            return { ...updatedProd, order: orderMap.get(p.id) ?? insertIdx + 1 };
+          }
+          const nextOrder = orderMap.get(p.id);
+          return nextOrder !== undefined ? { ...p, order: nextOrder } : p;
+        }),
+      };
+    });
+  },
+
+  moveProductToLocation: (productId, targetLocation, targetOrder) => {
+    const cleanLoc = normalizeName(targetLocation);
+    const now = new Date().toISOString();
+    mutateActiveList(get, set, (list) => {
+      const targetProd = list.products.find((p) => p.id === productId);
+      if (!targetProd) return list;
+
+      const storeLower = targetProd.storeName.toLowerCase();
+      const destItems = list.products
+        .filter(
+          (p) =>
+            p.id !== productId &&
+            p.storeName.toLowerCase() === storeLower &&
+            normalizeName(p.location ?? '').toLowerCase() === cleanLoc.toLowerCase()
+        )
+        .sort((a, b) => a.order - b.order);
+
+      const insertIdx =
+        targetOrder !== undefined
+          ? Math.max(0, Math.min(destItems.length, targetOrder - 1))
+          : destItems.length;
+
+      const updatedProd: ProductItem = {
+        ...targetProd,
+        location: cleanLoc,
+        updatedAt: now,
+      };
+      destItems.splice(insertIdx, 0, updatedProd);
+      const orderMap = new Map<string, number>();
+      destItems.forEach((item, idx) => orderMap.set(item.id, idx + 1));
+
+      return {
+        ...list,
+        products: list.products.map((p) => {
+          if (p.id === productId) {
+            return { ...updatedProd, order: orderMap.get(p.id) ?? insertIdx + 1 };
+          }
+          const nextOrder = orderMap.get(p.id);
+          return nextOrder !== undefined ? { ...p, order: nextOrder } : p;
+        }),
+      };
+    });
   },
 
   uncheckAllCheckedProducts: () => {
